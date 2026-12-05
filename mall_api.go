@@ -61,6 +61,21 @@ type MallUserProfile struct {
 	TotalRecharged string `json:"total_recharged"`
 }
 
+type MallWalletAccount struct {
+	Balance string `json:"balance"`
+}
+
+type MallGiftCardRedeemResult struct {
+	GiftCard struct {
+		Code string `json:"code"`
+		Amount string `json:"amount"`
+		Currency string `json:"currency"`
+		Status string `json:"status"`
+	} `json:"gift_card"`
+	Wallet MallWalletAccount `json:"wallet"`
+	WalletDelta string `json:"wallet_delta"`
+}
+
 type MallLoginResult struct {
 	User MallUserProfile `json:"user"`
 	Token string `json:"token"`
@@ -220,6 +235,20 @@ func (c *MallClient) OrdersPage(ctx context.Context, token, status string, page,
 	pagination := Pagination{}
 	if response.Pagination != nil { pagination = *response.Pagination }
 	return response.Data, pagination, err
+}
+
+func (c *MallClient) Wallet(ctx context.Context, token string) (MallWalletAccount, error) {
+	var response APIEnvelope[MallWalletAccount]
+	err := c.request(ctx, http.MethodGet, "/wallet", nil, token, nil, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+
+func (c *MallClient) RedeemGiftCard(ctx context.Context, token, code string) (MallGiftCardRedeemResult, error) {
+	var response APIEnvelope[MallGiftCardRedeemResult]
+	err := c.post(ctx, "/gift-cards/redeem", token, map[string]string{"code": strings.TrimSpace(code)}, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
 }
 
 func (c *MallClient) AffiliateDashboard(ctx context.Context, token string) (MallAffiliateDashboard, error) {
