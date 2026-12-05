@@ -476,6 +476,18 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		b.answerCallback(ctx, q.ID, "")
 		sid, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "purchase:check:"), 10, 64)
 		if err == nil { b.checkProductOrder(ctx, chatID, lang, q.From.ID, sid) }
+	case strings.HasPrefix(q.Data, "purchase:retry:"):
+		b.answerCallback(ctx, q.ID, "")
+		sid, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "purchase:retry:"), 10, 64)
+		if err == nil { b.showOrderRetryChannels(ctx, chatID, lang, q.From.ID, sid) }
+	case strings.HasPrefix(q.Data, "purchase:retrychannel:"):
+		b.answerCallback(ctx, q.ID, "")
+		parts := strings.Split(q.Data, ":")
+		if len(parts) == 4 {
+			sid, e1 := strconv.ParseInt(parts[2], 10, 64)
+			channel, e2 := strconv.ParseUint(parts[3], 10, 32)
+			if e1 == nil && e2 == nil { b.retryProductPayment(ctx, chatID, lang, q.From.ID, sid, uint(channel)) }
+		}
 	case strings.HasPrefix(q.Data, "purchase:"):
 		b.answerCallback(ctx, q.ID, "")
 		parts := strings.Split(q.Data, ":")
@@ -943,7 +955,95 @@ func (b *Bot) checkProductOrder(ctx context.Context, chatID int64, lang string, 
 	order,err:=b.mall.OrderDetail(ctx,b.getMallToken(userID),session.OrderNo);if err!=nil{log.Printf("fetch order detail: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	message:=fmt.Sprintf("%s\n\n%s: %s\n%s: %s\n%s: %s %s",localized(lang,"order_status_updated"),localized(lang,"order_number"),order.OrderNo,localized(lang,"order_status"),order.Status,localized(lang,"total_amount"),order.TotalAmount,order.Currency)
 	if order.Fulfillment!=nil&&order.Fulfillment.Payload!=""{message+="\n\n"+localized(lang,"delivery_content")+":\n"+order.Fulfillment.Payload}
-	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:[][]InlineKeyboardButton{{{Text:localized(lang,"orders"),CallbackData:"menu:orders"},{Text:localized(lang,"back_home"),CallbackData:"menu:home"}}}})
+	rows := [][]InlineKeyboardButton{}
+	if order.Status == "pending_payment" {
+		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "retry_payment"), CallbackData: fmt.Sprintf("purchase:retry:%d", sessionID)}})
+	}
+	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "orders"), CallbackData: "menu:orders"}, {Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
+	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
+}
+
+func (b *Bot) showOrderRetryChannels(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
+	session, err := b.getPurchaseSession(userID, sessionID)
+	if err != nil || session.OrderNo == "" {
+		b.sendText(ctx, chatID, localized(lang, "purchase_expired"))
+		return
+	}
+	token := b.getMallToken(userID)
+	if token == "" {
+		b.sendText(ctx, chatID, localized(lang, "orders_login_required"))
+		return
+	}
+	order, err := b.mall.OrderDetail(ctx, token, session.OrderNo)
+	if err != nil {
+		log.Printf("load order for retry: %v", err)
+		b.sendText(ctx, chatID, localized(lang, "api_error"))
+		return
+	}
+	if order.Status != "pending_payment" {
+		b.sendText(ctx, chatID, localized(lang, "retry_payment_unavailable"))
+		b.checkProductOrder(ctx, chatID, lang, userID, sessionID)
+		return
+	}
+	product, err := b.mall.Product(ctx, session.ProductSlug)
+	if err != nil {
+		b.sendText(ctx, chatID, localized(lang, "api_error"))
+		return
+	}
+	channels, err := b.mall.OrderPaymentChannels(ctx, token, order.TotalAmount, b.purchaseItems(session, product))
+	if err != nil {
+		log.Printf("load retry payment channels: %v", err)
+		b.sendText(ctx, chatID, localized(lang, "api_error"))
+		return
+	}
+	rows := [][]InlineKeyboardButton{}
+	for _, channel := range channels {
+		if channel.ID == 0 { continue }
+		name := strings.TrimSpace(channel.Name)
+		if name == "" { name = channel.ProviderType + "/" + channel.ChannelType }
+		rows = append(rows, []InlineKeyboardButton{{Text: name, CallbackData: fmt.Sprintf("purchase:retrychannel:%d:%d", sessionID, channel.ID)}})
+	}
+	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "check_payment"), CallbackData: fmt.Sprintf("purchase:check:%d", sessionID)}})
+	if len(channels) == 0 {
+		b.sendText(ctx, chatID, localized(lang, "retry_payment_unavailable"))
+		return
+	}
+	_ = b.send(ctx, chatID, localized(lang, "retry_choose_channel"), ReplyMarkup{InlineKeyboard: rows})
+}
+
+func (b *Bot) retryProductPayment(ctx context.Context, chatID int64, lang string, userID, sessionID int64, channelID uint) {
+	session, err := b.getPurchaseSession(userID, sessionID)
+	if err != nil || session.OrderNo == "" {
+		b.sendText(ctx, chatID, localized(lang, "purchase_expired"))
+		return
+	}
+	token := b.getMallToken(userID)
+	order, err := b.mall.OrderDetail(ctx, token, session.OrderNo)
+	if err != nil {
+		b.sendText(ctx, chatID, localized(lang, "api_error"))
+		return
+	}
+	if order.Status != "pending_payment" {
+		b.sendText(ctx, chatID, localized(lang, "retry_payment_unavailable"))
+		b.checkProductOrder(ctx, chatID, lang, userID, sessionID)
+		return
+	}
+	launch, err := b.mall.CreatePayment(ctx, token, session.OrderNo, channelID)
+	if err != nil {
+		log.Printf("retry order payment: %v", err)
+		b.sendText(ctx, chatID, localized(lang, "retry_payment_failed"))
+		return
+	}
+	if launch.PaymentID > 0 {
+		_, _ = b.db.Exec("UPDATE purchase_sessions SET payment_id=? WHERE id=? AND telegram_id=?", launch.PaymentID, sessionID, userID)
+	}
+	message := localized(lang, "retry_payment_created")
+	if launch.PayURL != "" { message += "\n" + localized(lang, "payment_link") + ": " + launch.PayURL }
+	if launch.QRCode != "" { message += "\n" + localized(lang, "payment_qr") + ": " + launch.QRCode }
+	rows := [][]InlineKeyboardButton{}
+	if launch.PayURL != "" { rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "open_payment"), URL: launch.PayURL}}) }
+	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "check_payment"), CallbackData: fmt.Sprintf("purchase:check:%d", sessionID)}})
+	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
 }
 
 type UserStats struct {
@@ -1042,9 +1142,9 @@ func (b *Bot) answerCallback(ctx context.Context, id, text string) {
 
 func localized(lang, key string) string {
 	dict := map[string]map[string]string{
-		"zh-CN": {"greeting":"你好呀，{name}！","mall_not_configured":"商城尚未配置，请稍后再试。","api_error":"暂时无法连接商城，请稍后重试。","no_categories":"暂无商品分类。","no_products":"该分类暂无商品。","select_category":"请选择商品分类：","product_list_title":"🛍 商品列表","price":"价格","stock":"库存","in_stock":"有库存","sold_out":"已售罄","back_home":"🏠 返回首页","back_categories":"‹ 分类","back_products":"‹ 商品列表","balance":"余额","completed_orders":"已完成订单","total_spent":"总消费","choose_action":"请选择操作","products":"🛍 开始购物","orders":"📦 我的订单","wallet":"💰 我的钱包","affiliate":"📣 推广返利","giftcard":"🎁 礼品卡兑换","language":"🌐 切换语言","help_button":"❓ 帮助中心","help":"使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助","unknown":"暂不支持此操作，请使用下方菜单。","coming_soon":"该功能正在开发中。","affiliate_title":"📣 推广中心","affiliate_not_open":"你尚未开通推广功能。点击下方按钮申请开通。","affiliate_open":"开通推广","affiliate_open_failed":"开通推广失败，请确认商城已启用推广功能。","affiliate_code":"推广码","affiliate_clicks":"点击数","affiliate_orders":"有效订单","affiliate_conversion":"转化率","affiliate_pending":"待确认佣金","affiliate_available":"可提现佣金","affiliate_withdrawn":"已提现佣金","affiliate_link":"推广链接","giftcard_prompt":"🎁 请发送礼品卡兑换码：","giftcard_redeem_success":"✅ 礼品卡兑换成功！","giftcard_redeem_failed":"兑换失败：卡密无效、已使用、已停用或已过期，请检查后重试。","giftcard_captcha_required":"商城要求验证码，请先在商城网页完成礼品卡兑换。","giftcard_code":"卡密","giftcard_amount":"到账金额","cancel":"取消","recharge":"💳 钱包充值","recharge_amount_prompt":"请输入充值金额（例如 50）：","recharge_invalid_amount":"金额格式不正确，请重新输入。","recharge_no_channels":"当前金额没有可用的充值渠道。","recharge_choose_channel":"请选择支付渠道","recharge_session_expired":"充值会话已过期，请重新开始。","recharge_create_failed":"创建充值订单失败，请稍后重试。","recharge_created":"✅ 充值订单已创建","recharge_number":"充值单号","recharge_status":"状态","payment_link":"支付链接","wallet_address":"收款地址","chain_amount":"链上支付金额","open_payment":"打开支付页面","check_payment":"查询支付状态","recharge_check_failed":"暂时无法查询支付状态，请稍后重试。","recharge_check_result":"充值订单状态已刷新","wallet_title":"💰 我的钱包","total_recharged":"累计充值","orders_title":"📦 我的订单","orders_login_required":"请先重新发送 /start 完成商城账号登录。","no_orders":"暂时没有订单。","order_status":"状态","buy_button":"🛒 立即购买","quantity_title":"🛒 确认购买数量","quantity":"数量","continue_button":"继续","purchase_expired":"购买会话已过期，请重新打开商品。","purchase_preview":"📋 订单预览","choose_sku":"请选择商品规格：","change_sku":"更换规格","total_amount":"订单总额","pay_with_wallet":"💰 使用钱包余额支付","manual_form_not_supported":"该商品需要填写人工交付信息，当前 Bot 尚未支持此表单，请前往商城网页下单。","order_creation_in_progress":"订单正在创建，请稍候。","order_create_failed_check_orders":"暂时无法确认订单创建结果，请先查看「我的订单」，不要重复提交。","order_create_failed":"订单创建失败。","order_created":"✅ 订单已创建","order_number":"订单号","order_paid":"已完成付款","online_pay_amount":"在线支付金额","wallet_paid_amount":"钱包抵扣金额","payment_pending":"订单已创建，请完成后续支付。","order_no_payment_info":"暂时没有可查询的订单支付信息。","order_status_updated":"订单状态","delivery_content":"交付内容","checkout_unavailable":"订单流程已接入商城。","back_quantity":"‹ 修改数量"},
+		"zh-CN": {"greeting":"你好呀，{name}！","mall_not_configured":"商城尚未配置，请稍后再试。","api_error":"暂时无法连接商城，请稍后重试。","no_categories":"暂无商品分类。","no_products":"该分类暂无商品。","select_category":"请选择商品分类：","product_list_title":"🛍 商品列表","price":"价格","stock":"库存","in_stock":"有库存","sold_out":"已售罄","back_home":"🏠 返回首页","back_categories":"‹ 分类","back_products":"‹ 商品列表","balance":"余额","completed_orders":"已完成订单","total_spent":"总消费","choose_action":"请选择操作","products":"🛍 开始购物","orders":"📦 我的订单","wallet":"💰 我的钱包","affiliate":"📣 推广返利","giftcard":"🎁 礼品卡兑换","language":"🌐 切换语言","help_button":"❓ 帮助中心","help":"使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助","unknown":"暂不支持此操作，请使用下方菜单。","coming_soon":"该功能正在开发中。","affiliate_title":"📣 推广中心","affiliate_not_open":"你尚未开通推广功能。点击下方按钮申请开通。","affiliate_open":"开通推广","affiliate_open_failed":"开通推广失败，请确认商城已启用推广功能。","affiliate_code":"推广码","affiliate_clicks":"点击数","affiliate_orders":"有效订单","affiliate_conversion":"转化率","affiliate_pending":"待确认佣金","affiliate_available":"可提现佣金","affiliate_withdrawn":"已提现佣金","affiliate_link":"推广链接","giftcard_prompt":"🎁 请发送礼品卡兑换码：","giftcard_redeem_success":"✅ 礼品卡兑换成功！","giftcard_redeem_failed":"兑换失败：卡密无效、已使用、已停用或已过期，请检查后重试。","giftcard_captcha_required":"商城要求验证码，请先在商城网页完成礼品卡兑换。","giftcard_code":"卡密","giftcard_amount":"到账金额","cancel":"取消","recharge":"💳 钱包充值","recharge_amount_prompt":"请输入充值金额（例如 50）：","recharge_invalid_amount":"金额格式不正确，请重新输入。","recharge_no_channels":"当前金额没有可用的充值渠道。","recharge_choose_channel":"请选择支付渠道","recharge_session_expired":"充值会话已过期，请重新开始。","recharge_create_failed":"创建充值订单失败，请稍后重试。","recharge_created":"✅ 充值订单已创建","recharge_number":"充值单号","recharge_status":"状态","payment_link":"支付链接","wallet_address":"收款地址","chain_amount":"链上支付金额","open_payment":"打开支付页面","check_payment":"查询支付状态","recharge_check_failed":"暂时无法查询支付状态，请稍后重试。","recharge_check_result":"充值订单状态已刷新","wallet_title":"💰 我的钱包","total_recharged":"累计充值","orders_title":"📦 我的订单","orders_login_required":"请先重新发送 /start 完成商城账号登录。","no_orders":"暂时没有订单。","order_status":"状态","buy_button":"🛒 立即购买","quantity_title":"🛒 确认购买数量","quantity":"数量","continue_button":"继续","purchase_expired":"购买会话已过期，请重新打开商品。","purchase_preview":"📋 订单预览","choose_sku":"请选择商品规格：","change_sku":"更换规格","total_amount":"订单总额","pay_with_wallet":"💰 使用钱包余额支付","manual_form_not_supported":"该商品需要填写人工交付信息，当前 Bot 尚未支持此表单，请前往商城网页下单。","order_creation_in_progress":"订单正在创建，请稍候。","order_create_failed_check_orders":"暂时无法确认订单创建结果，请先查看「我的订单」，不要重复提交。","order_create_failed":"订单创建失败。","order_created":"✅ 订单已创建","order_number":"订单号","order_paid":"已完成付款","online_pay_amount":"在线支付金额","wallet_paid_amount":"钱包抵扣金额","payment_pending":"订单已创建，请完成后续支付。","order_no_payment_info":"暂时没有可查询的订单支付信息。","order_status_updated":"订单状态","delivery_content":"交付内容","checkout_unavailable":"订单流程已接入商城。","retry_payment":"🔁 更换支付方式","retry_payment_unavailable":"当前订单暂时不能重新发起支付，请刷新订单状态。","retry_choose_channel":"请选择新的支付方式：","retry_payment_failed":"重新创建支付单失败，请稍后重试。","retry_payment_created":"✅ 新的支付单已创建，请完成付款。","payment_qr":"支付二维码","back_quantity":"‹ 修改数量"},
 		"zh-TW": {"greeting":"你好呀，{name}！","balance":"餘額","completed_orders":"已完成訂單","total_spent":"總消費","choose_action":"請選擇操作","products":"🛍 開始購物","orders":"📦 我的訂單","wallet":"💰 我的錢包","affiliate":"📣 推廣返利","giftcard":"🎁 禮品卡兌換","language":"🌐 切換語言","help_button":"❓ 幫助中心","help":"使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助","unknown":"暫不支援此操作，請使用下方選單。","coming_soon":"此功能正在開發中。","affiliate_title":"📣 推廣中心","affiliate_not_open":"你尚未開通推廣功能。點擊下方按鈕申請開通。","affiliate_open":"開通推廣","affiliate_open_failed":"開通推廣失敗，請確認商城已啟用推廣功能。","affiliate_code":"推廣碼","affiliate_clicks":"點擊數","affiliate_orders":"有效訂單","affiliate_conversion":"轉換率","affiliate_pending":"待確認佣金","affiliate_available":"可提現佣金","affiliate_withdrawn":"已提現佣金","affiliate_link":"推廣連結","giftcard_prompt":"🎁 請傳送禮品卡兌換碼：","giftcard_redeem_success":"✅ 禮品卡兌換成功！","giftcard_redeem_failed":"兌換失敗：卡碼無效、已使用、已停用或已過期，請檢查後重試。","giftcard_captcha_required":"商城要求驗證碼，請先在商城網頁完成禮品卡兌換。","giftcard_code":"卡碼","giftcard_amount":"入帳金額","cancel":"取消","recharge":"💳 錢包儲值","recharge_amount_prompt":"請輸入儲值金額（例如 50）：","recharge_invalid_amount":"金額格式不正確，請重新輸入。","recharge_no_channels":"目前金額沒有可用的儲值渠道。","recharge_choose_channel":"請選擇付款渠道","recharge_session_expired":"儲值工作階段已過期，請重新開始。","recharge_create_failed":"建立儲值訂單失敗，請稍後重試。","recharge_created":"✅ 儲值訂單已建立","recharge_number":"儲值單號","recharge_status":"狀態","payment_link":"付款連結","wallet_address":"收款地址","chain_amount":"鏈上付款金額","open_payment":"開啟付款頁面","check_payment":"查詢付款狀態","recharge_check_failed":"暫時無法查詢付款狀態，請稍後重試。","recharge_check_result":"儲值訂單狀態已更新","wallet_title":"💰 我的錢包","total_recharged":"累計儲值","orders_title":"📦 我的訂單","orders_login_required":"請先重新發送 /start 完成商城帳號登入。","no_orders":"暫時沒有訂單。","order_status":"狀態","buy_button":"🛒 立即購買","quantity_title":"🛒 確認購買數量","quantity":"數量","continue_button":"繼續","purchase_expired":"購買工作階段已過期，請重新開啟商品。","purchase_preview":"📋 訂單預覽","choose_sku":"請選擇商品規格：","change_sku":"更換規格","total_amount":"訂單總額","pay_with_wallet":"💰 使用錢包餘額付款","manual_form_not_supported":"此商品需要填寫人工交付資訊，目前 Bot 尚未支援此表單，請前往商城網頁下單。","order_creation_in_progress":"訂單正在建立，請稍候。","order_create_failed_check_orders":"暫時無法確認訂單建立結果，請先查看「我的訂單」，不要重複提交。","order_create_failed":"訂單建立失敗。","order_created":"✅ 訂單已建立","order_number":"訂單號","order_paid":"已完成付款","online_pay_amount":"線上付款金額","wallet_paid_amount":"錢包抵扣金額","payment_pending":"訂單已建立，請完成後續付款。","order_no_payment_info":"暫時沒有可查詢的訂單付款資訊。","order_status_updated":"訂單狀態","delivery_content":"交付內容","checkout_unavailable":"訂單流程已接入商城。","back_quantity":"‹ 修改數量"},
-		"en-US": {"greeting":"Hello, {name}!","mall_not_configured":"The store is not configured yet.","api_error":"Unable to reach the store. Please try again later.","no_categories":"No categories found.","no_products":"No products in this category.","select_category":"Choose a category:","product_list_title":"🛍 Products","price":"Price","stock":"Stock","in_stock":"In stock","sold_out":"Sold out","back_home":"🏠 Home","back_categories":"‹ Categories","back_products":"‹ Products","balance":"Balance","completed_orders":"Completed orders","total_spent":"Total spent","choose_action":"Please choose an action","products":"🛍 Shop","orders":"📦 My orders","wallet":"💰 My wallet","affiliate":"📣 Affiliate","giftcard":"🎁 Gift card","language":"🌐 Language","help_button":"❓ Help center","help":"Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help","unknown":"This action is not available yet. Please use the menu.","coming_soon":"This feature is under development.","affiliate_title":"📣 Affiliate center","affiliate_not_open":"You have not enabled affiliate yet. Tap below to apply.","affiliate_open":"Enable affiliate","affiliate_open_failed":"Could not enable affiliate. Check whether the store has enabled the program.","affiliate_code":"Referral code","affiliate_clicks":"Clicks","affiliate_orders":"Valid orders","affiliate_conversion":"Conversion rate","affiliate_pending":"Pending commission","affiliate_available":"Available commission","affiliate_withdrawn":"Withdrawn commission","affiliate_link":"Referral link","giftcard_prompt":"🎁 Send your gift card code:","giftcard_redeem_success":"✅ Gift card redeemed successfully!","giftcard_redeem_failed":"Redemption failed. The code may be invalid, used, disabled or expired.","giftcard_captcha_required":"The store requires a CAPTCHA. Please redeem the card on the storefront website.","giftcard_code":"Gift card","giftcard_amount":"Credited amount","cancel":"Cancel","recharge":"💳 Wallet recharge","recharge_amount_prompt":"Enter a recharge amount (for example, 50):","recharge_invalid_amount":"Invalid amount. Please enter a valid number.","recharge_no_channels":"No recharge channels are available for this amount.","recharge_choose_channel":"Choose a payment channel","recharge_session_expired":"Recharge session expired. Please start again.","recharge_create_failed":"Could not create the recharge order. Please try again.","recharge_created":"✅ Recharge order created","recharge_number":"Recharge number","recharge_status":"Status","payment_link":"Payment link","wallet_address":"Wallet address","chain_amount":"On-chain amount","open_payment":"Open payment page","check_payment":"Check payment status","recharge_check_failed":"Could not refresh payment status. Try again later.","recharge_check_result":"Recharge status refreshed","wallet_title":"💰 My wallet","total_recharged":"Total recharged","orders_title":"📦 My orders","orders_login_required":"Please send /start again to sign in to the store.","no_orders":"You have no orders yet.","order_status":"Status","buy_button":"🛒 Buy now","quantity_title":"🛒 Select quantity","quantity":"Quantity","continue_button":"Continue","purchase_expired":"This purchase session expired. Please reopen the product.","purchase_preview":"📋 Order preview","choose_sku":"Choose a product option:","change_sku":"Change option","total_amount":"Total","pay_with_wallet":"💰 Pay with wallet balance","manual_form_not_supported":"This product requires manual fulfillment form data. Please place this order on the storefront for now.","order_creation_in_progress":"Your order is being created. Please wait.","order_create_failed_check_orders":"The result is uncertain. Check My Orders before trying again to avoid a duplicate order.","order_create_failed":"Order creation failed.","order_created":"✅ Order created","order_number":"Order number","order_paid":"Payment completed","online_pay_amount":"Online payment","wallet_paid_amount":"Wallet applied","payment_pending":"Order created. Complete the remaining payment.","order_no_payment_info":"No order payment information is available yet.","order_status_updated":"Order status","delivery_content":"Delivery content","checkout_unavailable":"Checkout is connected to the store.","back_quantity":"‹ Change quantity"},
+		"en-US": {"greeting":"Hello, {name}!","mall_not_configured":"The store is not configured yet.","api_error":"Unable to reach the store. Please try again later.","no_categories":"No categories found.","no_products":"No products in this category.","select_category":"Choose a category:","product_list_title":"🛍 Products","price":"Price","stock":"Stock","in_stock":"In stock","sold_out":"Sold out","back_home":"🏠 Home","back_categories":"‹ Categories","back_products":"‹ Products","balance":"Balance","completed_orders":"Completed orders","total_spent":"Total spent","choose_action":"Please choose an action","products":"🛍 Shop","orders":"📦 My orders","wallet":"💰 My wallet","affiliate":"📣 Affiliate","giftcard":"🎁 Gift card","language":"🌐 Language","help_button":"❓ Help center","help":"Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help","unknown":"This action is not available yet. Please use the menu.","coming_soon":"This feature is under development.","affiliate_title":"📣 Affiliate center","affiliate_not_open":"You have not enabled affiliate yet. Tap below to apply.","affiliate_open":"Enable affiliate","affiliate_open_failed":"Could not enable affiliate. Check whether the store has enabled the program.","affiliate_code":"Referral code","affiliate_clicks":"Clicks","affiliate_orders":"Valid orders","affiliate_conversion":"Conversion rate","affiliate_pending":"Pending commission","affiliate_available":"Available commission","affiliate_withdrawn":"Withdrawn commission","affiliate_link":"Referral link","giftcard_prompt":"🎁 Send your gift card code:","giftcard_redeem_success":"✅ Gift card redeemed successfully!","giftcard_redeem_failed":"Redemption failed. The code may be invalid, used, disabled or expired.","giftcard_captcha_required":"The store requires a CAPTCHA. Please redeem the card on the storefront website.","giftcard_code":"Gift card","giftcard_amount":"Credited amount","cancel":"Cancel","recharge":"💳 Wallet recharge","recharge_amount_prompt":"Enter a recharge amount (for example, 50):","recharge_invalid_amount":"Invalid amount. Please enter a valid number.","recharge_no_channels":"No recharge channels are available for this amount.","recharge_choose_channel":"Choose a payment channel","recharge_session_expired":"Recharge session expired. Please start again.","recharge_create_failed":"Could not create the recharge order. Please try again.","recharge_created":"✅ Recharge order created","recharge_number":"Recharge number","recharge_status":"Status","payment_link":"Payment link","wallet_address":"Wallet address","chain_amount":"On-chain amount","open_payment":"Open payment page","check_payment":"Check payment status","recharge_check_failed":"Could not refresh payment status. Try again later.","recharge_check_result":"Recharge status refreshed","wallet_title":"💰 My wallet","total_recharged":"Total recharged","orders_title":"📦 My orders","orders_login_required":"Please send /start again to sign in to the store.","no_orders":"You have no orders yet.","order_status":"Status","buy_button":"🛒 Buy now","quantity_title":"🛒 Select quantity","quantity":"Quantity","continue_button":"Continue","purchase_expired":"This purchase session expired. Please reopen the product.","purchase_preview":"📋 Order preview","choose_sku":"Choose a product option:","change_sku":"Change option","total_amount":"Total","pay_with_wallet":"💰 Pay with wallet balance","manual_form_not_supported":"This product requires manual fulfillment form data. Please place this order on the storefront for now.","order_creation_in_progress":"Your order is being created. Please wait.","order_create_failed_check_orders":"The result is uncertain. Check My Orders before trying again to avoid a duplicate order.","order_create_failed":"Order creation failed.","order_created":"✅ Order created","order_number":"Order number","order_paid":"Payment completed","online_pay_amount":"Online payment","wallet_paid_amount":"Wallet applied","payment_pending":"Order created. Complete the remaining payment.","order_no_payment_info":"No order payment information is available yet.","order_status_updated":"Order status","delivery_content":"Delivery content","checkout_unavailable":"Checkout is connected to the store.","retry_payment":"🔁 Choose another payment method","retry_payment_unavailable":"This order cannot be paid again right now. Refresh the order status.","retry_choose_channel":"Choose another payment method:","retry_payment_failed":"Could not create a new payment. Please try again later.","retry_payment_created":"✅ A new payment has been created. Please complete it.","payment_qr":"Payment QR","back_quantity":"‹ Change quantity"},
 	}
 	if messages, ok := dict[lang]; ok { if value, ok := messages[key]; ok { return value } }
 	return dict["zh-CN"][key]
