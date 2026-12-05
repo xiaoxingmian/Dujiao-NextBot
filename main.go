@@ -941,13 +941,149 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"back_quantity"),CallbackData:fmt.Sprintf("buy:%d",session.ID)}})
 	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows})
 }
+
+type ManualFormField struct {
+	Key string
+	Type string
+	Required bool
+	Label map[string]string
+	LabelText string
+	Options []any
+}
+
+func parseManualFormFields(schema map[string]any) []ManualFormField {
+	raw, ok := schema["fields"].([]any)
+	if !ok { return nil }
+	fields := make([]ManualFormField, 0, len(raw))
+	for _, item := range raw {
+		m, ok := item.(map[string]any); if !ok { continue }
+		f := ManualFormField{Key: strings.TrimSpace(fmt.Sprint(m["key"])), Type: strings.ToLower(strings.TrimSpace(fmt.Sprint(m["type"])))}
+		f.Required, _ = m["required"].(bool)
+		switch label := m["label"].(type) {
+		case string: f.LabelText = label
+		case map[string]any:
+			f.Label = map[string]string{}
+			for k,v := range label { f.Label[k] = fmt.Sprint(v) }
+		}
+		if options, ok := m["options"].([]any); ok { f.Options = options }
+		if f.Key != "" { fields = append(fields, f) }
+	}
+	return fields
+}
+
+func (b *Bot) purchaseManualFormData(session PurchaseSession, productID uint) map[string]map[string]string {
+	values := map[string]string{}
+	if strings.TrimSpace(session.ManualFormJSON) != "" { _ = json.Unmarshal([]byte(session.ManualFormJSON), &values) }
+	if len(values) == 0 { return nil }
+	return map[string]map[string]string{strconv.FormatUint(uint64(productID), 10): values}
+}
+
+func (b *Bot) hasActiveManualForm(userID int64) bool {
+	var count int
+	err := b.db.QueryRow("SELECT COUNT(1) FROM purchase_sessions WHERE telegram_id=? AND manual_form_active=1", userID).Scan(&count)
+	return err == nil && count > 0
+}
+
+func (b *Bot) activeManualFormSession(userID int64) (PurchaseSession, error) {
+	var id int64
+	err := b.db.QueryRow("SELECT id FROM purchase_sessions WHERE telegram_id=? AND manual_form_active=1 ORDER BY id DESC LIMIT 1", userID).Scan(&id)
+	if err != nil { return PurchaseSession{}, err }
+	return b.getPurchaseSession(userID, id)
+}
+
+func (b *Bot) cancelManualForm(userID int64) {
+	_, _ = b.db.Exec("UPDATE purchase_sessions SET manual_form_active=0, manual_form_json='{}', manual_form_index=0 WHERE telegram_id=? AND manual_form_active=1", userID)
+}
+
+func manualFieldLabel(field ManualFormField, lang string) string {
+	if value := strings.TrimSpace(field.Label[lang]); value != "" { return value }
+	if value := strings.TrimSpace(field.Label["zh-CN"]); value != "" { return value }
+	if value := strings.TrimSpace(field.LabelText); value != "" { return value }
+	return field.Key
+}
+
+func manualOptionLabel(option any, lang string) string {
+	switch v := option.(type) {
+	case string: return v
+	case map[string]any:
+		if labels, ok := v["label"].(map[string]any); ok {
+			if x, ok := labels[lang]; ok { return fmt.Sprint(x) }
+			if x, ok := labels["zh-CN"]; ok { return fmt.Sprint(x) }
+		}
+		if x, ok := v["label"].(string); ok { return x }
+		if x, ok := v["value"]; ok { return fmt.Sprint(x) }
+	}
+	return fmt.Sprint(option)
+}
+
+func (b *Bot) promptManualFormField(ctx context.Context, chatID int64, lang string, field ManualFormField, index, total int) {
+	message := fmt.Sprintf("%s (%d/%d)\n%s", localized(lang, "manual_form_prompt"), index+1, total, manualFieldLabel(field, lang))
+	if field.Required { message += " *" }
+	if len(field.Options) > 0 {
+		options := make([]string, 0, len(field.Options))
+		for _, option := range field.Options { options = append(options, manualOptionLabel(option, lang)) }
+		message += "\n" + strings.Join(options, " / ")
+	}
+	message += "\n/cancel"
+	b.sendText(ctx, chatID, message)
+}
+
+func (b *Bot) beginManualForm(ctx context.Context, chatID int64, lang string, userID, sessionID int64, product MallProduct) {
+	fields := parseManualFormFields(product.ManualFormSchema)
+	if len(fields) == 0 { b.sendText(ctx, chatID, localized(lang, "manual_form_not_supported")); return }
+	_, err := b.db.Exec("UPDATE purchase_sessions SET manual_form_json='{}', manual_form_index=0, manual_form_active=1 WHERE id=? AND telegram_id=? AND order_created=0", sessionID, userID)
+	if err != nil { log.Printf("start manual form: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	b.promptManualFormField(ctx, chatID, lang, fields[0], 0, len(fields))
+}
+
+func (b *Bot) receiveManualFormAnswer(ctx context.Context, chatID, userID int64, lang, answer string) {
+	session, err := b.activeManualFormSession(userID)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
+	product, err := b.mall.Product(ctx, session.ProductSlug)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	fields := parseManualFormFields(product.ManualFormSchema)
+	if session.ManualFormIndex < 0 || session.ManualFormIndex >= len(fields) {
+		b.cancelManualForm(userID); b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return
+	}
+	field := fields[session.ManualFormIndex]
+	value := strings.TrimSpace(answer)
+	if value == "-" && !field.Required { value = "" }
+	if value == "" && field.Required { b.sendText(ctx, chatID, localized(lang, "manual_form_invalid")); b.promptManualFormField(ctx, chatID, lang, field, session.ManualFormIndex, len(fields)); return }
+	if value != "" && (field.Type == "select" || field.Type == "radio") && len(field.Options) > 0 {
+		valid := false
+		for _, option := range field.Options {
+			if value == manualOptionLabel(option, lang) || value == fmt.Sprint(option) { valid = true; break }
+			if m, ok := option.(map[string]any); ok && value == fmt.Sprint(m["value"]) { valid = true; break }
+		}
+		if !valid { b.sendText(ctx, chatID, localized(lang, "manual_form_invalid")); b.promptManualFormField(ctx, chatID, lang, field, session.ManualFormIndex, len(fields)); return }
+	}
+	values := map[string]string{}
+	if strings.TrimSpace(session.ManualFormJSON) != "" { _ = json.Unmarshal([]byte(session.ManualFormJSON), &values) }
+	values[field.Key] = value
+	encoded, err := json.Marshal(values)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	next := session.ManualFormIndex + 1
+	if _, err = b.db.Exec("UPDATE purchase_sessions SET manual_form_json=?, manual_form_index=?, manual_form_active=? WHERE id=? AND telegram_id=?", string(encoded), next, boolToInt(next < len(fields)), session.ID, userID); err != nil {
+		log.Printf("save manual form: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return
+	}
+	if next < len(fields) { b.promptManualFormField(ctx, chatID, lang, fields[next], next, len(fields)); return }
+	b.sendText(ctx, chatID, localized(lang, "manual_form_done"))
+	b.confirmPurchasePreview(ctx, chatID, lang, userID, session.ID)
+}
+
+func boolToInt(value bool) int { if value { return 1 }; return 0 }
+
 func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string, userID, sessionID int64, channelID uint) {
 	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
 	if session.OrderCreated!=0{b.checkProductOrder(ctx,chatID,lang,userID,sessionID);return}
 	res,err:=b.db.Exec("UPDATE purchase_sessions SET order_created=1 WHERE id=? AND telegram_id=? AND order_created=0",sessionID,userID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	changed,_:=res.RowsAffected();if changed==0{b.sendText(ctx,chatID,localized(lang,"order_creation_in_progress"));return}
 	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
-	if product.FulfillmentType=="manual"&&len(product.ManualFormSchema)>0{_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID);b.sendText(ctx,chatID,localized(lang,"manual_form_not_supported"));return}
+	if product.FulfillmentType=="manual" && len(product.ManualFormSchema)>0 && strings.TrimSpace(session.ManualFormJSON)=="" {
+		_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID)
+		b.beginManualForm(ctx,chatID,lang,userID,sessionID,product)
+		return
+	}
 	result,err:=b.mall.CreateOrderAndPay(ctx,b.getMallToken(userID),b.purchaseItems(session,product),channelID,true,b.purchaseManualFormData(session,product.ID))
 	if err!=nil{log.Printf("create product order: %v",err);b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"));return}
 	_,_=b.db.Exec("UPDATE purchase_sessions SET order_no=?,payment_id=? WHERE id=? AND telegram_id=?",result.OrderNo,result.PaymentID,sessionID,userID)
