@@ -18,6 +18,8 @@ An independent Telegram bot project for Dujiao-Next integrations.
 - [x] Typed Dujiao-Next public API client (site config, categories, products and product details)
 - [x] Telegram login via documented Dujiao-Next frontend auth endpoint\n- [x] Persist mall user token and read `/me` profile\n- [x] Read completed order count and lifetime spend from authenticated APIs\n- [ ] Official Channel API integration for wallet balance and store callbacks
 - [x] Product categories, paginated product listings and product details
+- [x] Dynamic manual fulfillment forms from each product's `manual_form_schema`, with progress persisted in SQLite
+- [x] Submit collected `manual_form_data` to order preview and checkout
 - [ ] Orders, payment and delivery notifications
 - [x] Wallet profile totals (balance remains unavailable in documented public API)\n- [x] Read real wallet balance from authenticated `/wallet` endpoint\n- [x] Redeem gift cards from Telegram through authenticated `/gift-cards/redeem` endpoint (store CAPTCHA requirements may require storefront completion)
 - [x] Affiliate activation and live dashboard (code, clicks, valid orders, conversion and commission totals)
