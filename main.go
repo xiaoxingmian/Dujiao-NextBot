@@ -107,6 +107,14 @@ func main() {
 	)`); err != nil {
 		log.Fatal(err)
 	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS user_stats (
+		telegram_id INTEGER PRIMARY KEY,
+		wallet_balance REAL NOT NULL DEFAULT 0,
+		completed_orders INTEGER NOT NULL DEFAULT 0,
+		total_spent REAL NOT NULL DEFAULT 0
+	)`); err != nil {
+		log.Fatal(err)
+	}
 
 	bot := &Bot{token: token, db: db, http: &http.Client{Timeout: 40 * time.Second}}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -223,7 +231,7 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 		if lang := b.getLanguage(msg.From.ID); lang == "" {
 			b.sendLanguagePicker(ctx, msg.Chat.ID)
 		} else {
-			b.sendHome(ctx, msg.Chat.ID, lang)
+			b.sendHome(ctx, msg.Chat.ID, lang, msg.From)
 		}
 	case "/language":
 		b.sendLanguagePicker(ctx, msg.Chat.ID)
@@ -274,7 +282,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 			return
 		}
 		b.answerCallback(ctx, q.ID, "OK")
-		b.sendHome(ctx, chatID, lang)
+		b.sendHome(ctx, chatID, lang, q.From)
 		return
 	}
 	lang := b.getLanguage(q.From.ID)
@@ -291,16 +299,49 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	}
 }
 
-func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string) {
-	text := localized(lang, "welcome")
+type UserStats struct {
+	WalletBalance float64
+	CompletedOrders int
+	TotalSpent float64
+}
+
+func (b *Bot) getUserStats(id int64) UserStats {
+	var stats UserStats
+	_ = b.db.QueryRow(`SELECT wallet_balance, completed_orders, total_spent FROM user_stats WHERE telegram_id = ?`, id).Scan(&stats.WalletBalance, &stats.CompletedOrders, &stats.TotalSpent)
+	return stats
+}
+
+func envOr(key, fallback string) string {
+	if value := strings.TrimSpace(os.Getenv(key)); value != "" { return value }
+	return fallback
+}
+
+func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User) {
+	name := strings.TrimSpace(user.FirstName)
+	if name == "" { name = user.Username }
+	if name == "" { name = "用户" }
+	stats := b.getUserStats(user.ID)
+	currency := envOr("CURRENCY_SYMBOL", "¥")
+	text := fmt.Sprintf("%s\n\n%s\n\n👋 %s\n\n👤 ID: %d\n💰 %s: %s%.2f\n📦 %s: %d\n💳 %s: %s%.2f\n\n👇 %s",
+		envOr("SHOP_NAME", "✨ Demo机器人"), envOr("SHOP_DESCRIPTION", "Dujiao-Next 商城机器人"),
+		localized(lang, "greeting"), user.ID, localized(lang, "balance"), currency, stats.WalletBalance,
+		localized(lang, "completed_orders"), stats.CompletedOrders, localized(lang, "total_spent"), currency, stats.TotalSpent,
+		localized(lang, "choose_action"))
+	text = strings.ReplaceAll(text, "{name}", name)
 	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
 		{{Text: localized(lang, "products"), CallbackData: "menu:products"}, {Text: localized(lang, "orders"), CallbackData: "menu:orders"}},
-		{{Text: localized(lang, "wallet"), CallbackData: "menu:wallet"}, {Text: localized(lang, "language"), CallbackData: "menu:language"}},
-		{{Text: localized(lang, "help_button"), CallbackData: "menu:help"}},
+		{{Text: localized(lang, "wallet"), CallbackData: "menu:wallet"}, {Text: localized(lang, "affiliate"), CallbackData: "menu:affiliate"}},
+		{{Text: localized(lang, "giftcard"), CallbackData: "menu:giftcard"}, {Text: localized(lang, "language"), CallbackData: "menu:language"}},
+		{{Text: localized(lang, "help_button"), CallbackData: "menu:help"}, {Text: "Mini App", CallbackData: "menu:miniapp"}},
 	}}
-	if err := b.send(ctx, chatID, text, markup); err != nil {
-		log.Printf("send home: %v", err)
+	if cover := strings.TrimSpace(os.Getenv("SHOP_COVER_URL")); cover != "" {
+		if err := b.sendPhoto(ctx, chatID, cover); err != nil { log.Printf("send cover: %v", err) }
 	}
+	if err := b.send(ctx, chatID, text, markup); err != nil { log.Printf("send home: %v", err) }
+}
+
+func (b *Bot) sendPhoto(ctx context.Context, chatID int64, photo string) error {
+	return b.api(ctx, "sendPhoto", map[string]any{"chat_id": chatID, "photo": photo}, nil)
 }
 
 func (b *Bot) sendText(ctx context.Context, chatID int64, text string) {
@@ -323,15 +364,10 @@ func (b *Bot) answerCallback(ctx context.Context, id, text string) {
 
 func localized(lang, key string) string {
 	dict := map[string]map[string]string{
-		"zh-CN": {"welcome": "欢迎使用商城！\n请选择下方功能。", "products": "🛍 商品", "orders": "📦 我的订单", "wallet": "💰 我的钱包", "language": "🌐 切换语言", "help_button": "❓ 帮助", "help": "使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助", "unknown": "暂不支持此操作，请使用下方菜单。", "coming_soon": "该功能正在开发中。"},
-		"zh-TW": {"welcome": "歡迎使用商城！\n請選擇下方功能。", "products": "🛍 商品", "orders": "📦 我的訂單", "wallet": "💰 我的錢包", "language": "🌐 切換語言", "help_button": "❓ 幫助", "help": "使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助", "unknown": "暫不支援此操作，請使用下方選單。", "coming_soon": "此功能正在開發中。"},
-		"en-US": {"welcome": "Welcome to the store!\nPlease choose an option below.", "products": "🛍 Products", "orders": "📦 My orders", "wallet": "💰 My wallet", "language": "🌐 Language", "help_button": "❓ Help", "help": "Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help", "unknown": "This action is not available yet. Please use the menu.", "coming_soon": "This feature is under development."},
+		"zh-CN": {"greeting":"你好呀，{name}！","balance":"余额","completed_orders":"已完成订单","total_spent":"总消费","choose_action":"请选择操作","products":"🛍 开始购物","orders":"📦 我的订单","wallet":"💰 我的钱包","affiliate":"📣 推广返利","giftcard":"🎁 礼品卡兑换","language":"🌐 切换语言","help_button":"❓ 帮助中心","help":"使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助","unknown":"暂不支持此操作，请使用下方菜单。","coming_soon":"该功能正在开发中。"},
+		"zh-TW": {"greeting":"你好呀，{name}！","balance":"餘額","completed_orders":"已完成訂單","total_spent":"總消費","choose_action":"請選擇操作","products":"🛍 開始購物","orders":"📦 我的訂單","wallet":"💰 我的錢包","affiliate":"📣 推廣返利","giftcard":"🎁 禮品卡兌換","language":"🌐 切換語言","help_button":"❓ 幫助中心","help":"使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助","unknown":"暫不支援此操作，請使用下方選單。","coming_soon":"此功能正在開發中。"},
+		"en-US": {"greeting":"Hello, {name}!","balance":"Balance","completed_orders":"Completed orders","total_spent":"Total spent","choose_action":"Please choose an action","products":"🛍 Shop","orders":"📦 My orders","wallet":"💰 My wallet","affiliate":"📣 Affiliate","giftcard":"🎁 Gift card","language":"🌐 Language","help_button":"❓ Help center","help":"Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help","unknown":"This action is not available yet. Please use the menu.","coming_soon":"This feature is under development."},
 	}
-	if messages, ok := dict[lang]; ok {
-		if value, ok := messages[key]; ok {
-			return value
-		}
-	}
+	if messages, ok := dict[lang]; ok { if value, ok := messages[key]; ok { return value } }
 	return dict["zh-CN"][key]
 }
-
