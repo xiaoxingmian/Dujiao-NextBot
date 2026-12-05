@@ -1018,7 +1018,7 @@ func manualOptionLabel(option any, lang string) string {
 
 func (b *Bot) promptManualFormField(ctx context.Context, chatID int64, lang string, field ManualFormField, index, total int) {
 	message := fmt.Sprintf("%s (%d/%d)\n%s", localized(lang, "manual_form_prompt"), index+1, total, manualFieldLabel(field, lang))
-	if field.Required { message += " *" }
+	if field.Required { message += " *" } else { message += "\n" + "（选填；发送 - 可跳过）" }
 	if len(field.Options) > 0 {
 		options := make([]string, 0, len(field.Options))
 		for _, option := range field.Options { options = append(options, manualOptionLabel(option, lang)) }
@@ -1079,7 +1079,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 	res,err:=b.db.Exec("UPDATE purchase_sessions SET order_created=1 WHERE id=? AND telegram_id=? AND order_created=0",sessionID,userID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	changed,_:=res.RowsAffected();if changed==0{b.sendText(ctx,chatID,localized(lang,"order_creation_in_progress"));return}
 	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
-	if product.FulfillmentType=="manual" && len(product.ManualFormSchema)>0 && strings.TrimSpace(session.ManualFormJSON)=="" {
+	if product.FulfillmentType=="manual" && len(product.ManualFormSchema)>0 && (strings.TrimSpace(session.ManualFormJSON)=="" || strings.TrimSpace(session.ManualFormJSON)=="{}") {
 		_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID)
 		b.beginManualForm(ctx,chatID,lang,userID,sessionID,product)
 		return
