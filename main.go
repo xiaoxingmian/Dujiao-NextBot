@@ -9,10 +9,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -215,7 +213,11 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 		log.Printf("save user: %v", err)
 		return
 	}
-	command := strings.ToLower(strings.Fields(msg.Text)[0])
+	parts := strings.Fields(msg.Text)
+	if len(parts) == 0 {
+		return
+	}
+	command := strings.ToLower(parts[0])
 	switch command {
 	case "/start":
 		if lang := b.getLanguage(msg.From.ID); lang == "" {
@@ -260,6 +262,10 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	if q == nil {
 		return
 	}
+	chatID := q.From.ID
+	if q.Message != nil {
+		chatID = q.Message.Chat.ID
+	}
 	if strings.HasPrefix(q.Data, "lang:") {
 		lang := strings.TrimPrefix(q.Data, "lang:")
 		if err := b.setLanguage(q.From, lang); err != nil {
@@ -268,11 +274,20 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 			return
 		}
 		b.answerCallback(ctx, q.ID, "OK")
-		chatID := q.From.ID
-		if q.Message != nil {
-			chatID = q.Message.Chat.ID
-		}
 		b.sendHome(ctx, chatID, lang)
+		return
+	}
+	lang := b.getLanguage(q.From.ID)
+	switch q.Data {
+	case "menu:language":
+		b.answerCallback(ctx, q.ID, "")
+		b.sendLanguagePicker(ctx, chatID)
+	case "menu:help":
+		b.answerCallback(ctx, q.ID, "")
+		b.sendText(ctx, chatID, localized(lang, "help"))
+	default:
+		b.answerCallback(ctx, q.ID, "")
+		b.sendText(ctx, chatID, localized(lang, "coming_soon"))
 	}
 }
 
@@ -308,9 +323,9 @@ func (b *Bot) answerCallback(ctx context.Context, id, text string) {
 
 func localized(lang, key string) string {
 	dict := map[string]map[string]string{
-		"zh-CN": {"welcome": "欢迎使用商城！\n请选择下方功能。", "products": "🛍 商品", "orders": "📦 我的订单", "wallet": "💰 我的钱包", "language": "🌐 切换语言", "help_button": "❓ 帮助", "help": "使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助", "unknown": "暂不支持此操作，请使用下方菜单。"},
-		"zh-TW": {"welcome": "歡迎使用商城！\n請選擇下方功能。", "products": "🛍 商品", "orders": "📦 我的訂單", "wallet": "💰 我的錢包", "language": "🌐 切換語言", "help_button": "❓ 幫助", "help": "使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助", "unknown": "暫不支援此操作，請使用下方選單。"},
-		"en-US": {"welcome": "Welcome to the store!\nPlease choose an option below.", "products": "🛍 Products", "orders": "📦 My orders", "wallet": "💰 My wallet", "language": "🌐 Language", "help_button": "❓ Help", "help": "Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help", "unknown": "This action is not available yet. Please use the menu."},
+		"zh-CN": {"welcome": "欢迎使用商城！\n请选择下方功能。", "products": "🛍 商品", "orders": "📦 我的订单", "wallet": "💰 我的钱包", "language": "🌐 切换语言", "help_button": "❓ 帮助", "help": "使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助", "unknown": "暂不支持此操作，请使用下方菜单。", "coming_soon": "该功能正在开发中。"},
+		"zh-TW": {"welcome": "歡迎使用商城！\n請選擇下方功能。", "products": "🛍 商品", "orders": "📦 我的訂單", "wallet": "💰 我的錢包", "language": "🌐 切換語言", "help_button": "❓ 幫助", "help": "使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助", "unknown": "暫不支援此操作，請使用下方選單。", "coming_soon": "此功能正在開發中。"},
+		"en-US": {"welcome": "Welcome to the store!\nPlease choose an option below.", "products": "🛍 Products", "orders": "📦 My orders", "wallet": "💰 My wallet", "language": "🌐 Language", "help_button": "❓ Help", "help": "Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help", "unknown": "This action is not available yet. Please use the menu.", "coming_soon": "This feature is under development."},
 	}
 	if messages, ok := dict[lang]; ok {
 		if value, ok := messages[key]; ok {
@@ -320,5 +335,3 @@ func localized(lang, key string) string {
 	return dict["zh-CN"][key]
 }
 
-var _ = strconv.Itoa
-var _ = url.Values{}
