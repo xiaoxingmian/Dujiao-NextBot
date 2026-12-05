@@ -904,7 +904,7 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 		balanceValue, balanceErr := strconv.ParseFloat(balance.Balance, 64)
 		totalValue, totalErr := strconv.ParseFloat(preview.TotalAmount, 64)
 		if balanceErr == nil && totalErr == nil && balanceValue >= totalValue {
-			rows = append(rows, []InlineKeyboardButton{{{Text:localized(lang,"pay_with_wallet"),CallbackData:fmt.Sprintf("purchase:wallet:%d",sessionID)}}})
+			rows = append(rows, []InlineKeyboardButton{{Text:localized(lang,"pay_with_wallet"),CallbackData:fmt.Sprintf("purchase:wallet:%d",sessionID)}})
 		}
 	}
 	for _,ch:=range channels{if ch.ID==0{continue};name:=strings.TrimSpace(ch.Name);if name==""{name=ch.ProviderType+"/"+ch.ChannelType};rows=append(rows,[]InlineKeyboardButton{{Text:name,CallbackData:fmt.Sprintf("purchase:channel:%d:%d",sessionID,ch.ID)}})}
