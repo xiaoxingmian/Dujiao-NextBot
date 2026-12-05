@@ -16,7 +16,7 @@ An independent Telegram bot project for Dujiao-Next integrations.
 - [x] `/language` to change language
 - [x] Long polling; no public webhook URL required
 - [x] Typed Dujiao-Next public API client (site config, categories, products and product details)
-- [ ] Dujiao-Next Channel API integration (authenticated user and commerce operations)
+- [x] Telegram login via documented Dujiao-Next frontend auth endpoint\n- [x] Persist mall user token and read `/me` profile\n- [x] Read completed order count and lifetime spend from authenticated APIs\n- [ ] Official Channel API integration for wallet balance and store callbacks
 - [ ] Product browsing and pagination
 - [ ] Orders, payment and delivery notifications
 - [ ] Wallet, recharge and gift-card redemption
@@ -46,7 +46,7 @@ Optional environment variables:
 - `SHOP_COVER_URL`: publicly reachable cover image URL
 - `CURRENCY_SYMBOL`: currency symbol (default: ¥)
 
-**Note:** The public API adapter follows the documented `/api/v1/public/config`, `/public/categories`, and `/public/products` endpoints. Wallet balance, completed orders, total spending, authenticated checkout, payments, orders, gift cards and affiliate features require the separate Telegram Channel API contract; they are not fabricated from the public frontend API.
+**Note:** The public API adapter follows the documented `/api/v1/public/config`, `/public/categories`, and `/public/products` endpoints. Telegram account login uses the documented `/auth/telegram/login` endpoint and the resulting Bearer token for `/me` and completed-order pagination. Lifetime spending comes from `UserProfile.total_spent`. The public frontend API documentation does not expose a wallet-balance endpoint, so wallet balance remains a placeholder until the official Channel API integration is completed. Authenticated checkout, payments, gift cards, affiliate features and server callbacks also remain on the Channel API roadmap.
 
 ## Docker
 
