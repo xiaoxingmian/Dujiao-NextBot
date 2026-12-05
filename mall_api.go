@@ -39,6 +39,19 @@ type Pagination struct {
 	TotalPage int `json:"total_page"`
 }
 
+type MallAffiliateDashboard struct {
+	Opened bool `json:"opened"`
+	AffiliateCode string `json:"affiliate_code"`
+	Status string `json:"status"`
+	PromotionPath string `json:"promotion_path"`
+	ClickCount int `json:"click_count"`
+	ValidOrderCount int `json:"valid_order_count"`
+	ConversionRate float64 `json:"conversion_rate"`
+	PendingCommission string `json:"pending_commission"`
+	AvailableCommission string `json:"available_commission"`
+	WithdrawnCommission string `json:"withdrawn_commission"`
+}
+
 type MallUserProfile struct {
 	ID int64 `json:"id"`
 	Email string `json:"email"`
@@ -207,6 +220,20 @@ func (c *MallClient) OrdersPage(ctx context.Context, token, status string, page,
 	pagination := Pagination{}
 	if response.Pagination != nil { pagination = *response.Pagination }
 	return response.Data, pagination, err
+}
+
+func (c *MallClient) AffiliateDashboard(ctx context.Context, token string) (MallAffiliateDashboard, error) {
+	var response APIEnvelope[MallAffiliateDashboard]
+	err := c.request(ctx, http.MethodGet, "/affiliate/dashboard", nil, token, nil, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+
+func (c *MallClient) OpenAffiliate(ctx context.Context, token string) error {
+	var response APIEnvelope[json.RawMessage]
+	err := c.post(ctx, "/affiliate/open", token, map[string]any{}, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return err
 }
 
 func (c *MallClient) SiteConfig(ctx context.Context) (MallSiteConfig, error) {
