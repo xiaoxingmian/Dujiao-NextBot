@@ -19,7 +19,7 @@ An independent Telegram bot project for Dujiao-Next integrations.
 - [x] Telegram login via documented Dujiao-Next frontend auth endpoint\n- [x] Persist mall user token and read `/me` profile\n- [x] Read completed order count and lifetime spend from authenticated APIs\n- [ ] Official Channel API integration for wallet balance and store callbacks
 - [x] Product categories, paginated product listings and product details
 - [ ] Orders, payment and delivery notifications
-- [x] Wallet profile totals (balance remains unavailable in documented public API)\n- [ ] Wallet recharge and gift-card redemption (awaiting documented user API endpoint)
+- [x] Wallet profile totals (balance remains unavailable in documented public API)\n- [x] Read real wallet balance from authenticated `/wallet` endpoint\n- [x] Redeem gift cards from Telegram through authenticated `/gift-cards/redeem` endpoint (store CAPTCHA requirements may require storefront completion)
 - [x] Affiliate activation and live dashboard (code, clicks, valid orders, conversion and commission totals)
 - [ ] Admin broadcast and support workflows
 
@@ -46,7 +46,7 @@ Optional environment variables:
 - `SHOP_COVER_URL`: publicly reachable cover image URL
 - `CURRENCY_SYMBOL`: currency symbol (default: ¥)
 
-**Note:** The public API adapter follows the documented `/api/v1/public/config`, `/public/categories`, and `/public/products` endpoints. Telegram account login uses the documented `/auth/telegram/login` endpoint and the resulting Bearer token for `/me` and completed-order pagination. Lifetime spending comes from `UserProfile.total_spent`. The public frontend API documentation does not expose a wallet-balance endpoint, so wallet balance remains a placeholder until the official Channel API integration is completed. Authenticated checkout, payments, gift-card redemption and server callbacks still require their documented user-side endpoints or a supported integration API. Affiliate activation and dashboard use the documented `/affiliate/open` and `/affiliate/dashboard` endpoints.
+**Note:** The public API adapter follows the documented `/api/v1/public/config`, `/public/categories`, and `/public/products` endpoints. Telegram account login uses the documented `/auth/telegram/login` endpoint and the resulting Bearer token for `/me` and completed-order pagination. Lifetime spending comes from `UserProfile.total_spent`. The public frontend API documentation omits wallet and gift-card routes, but the open-source storefront client and backend expose authenticated `GET /wallet` and `POST /gift-cards/redeem`; this bot uses those same user endpoints. If the store enforces CAPTCHA for redemption, the bot reports that the user must complete redemption on the storefront. Authenticated checkout, payments, gift-card redemption and server callbacks still require their documented user-side endpoints or a supported integration API. Affiliate activation and dashboard use the documented `/affiliate/open` and `/affiliate/dashboard` endpoints.
 
 ## Docker
 
