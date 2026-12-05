@@ -878,9 +878,13 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 	if name == "" { name = "用户" }
 	stats := b.getUserStats(user.ID)
 	profile, completedOrders, synced := b.syncMallUser(ctx, user)
+	balanceDisplay := "—"
 	if synced {
 		if amount, err := strconv.ParseFloat(profile.TotalSpent, 64); err == nil { stats.TotalSpent = amount }
 		stats.CompletedOrders = completedOrders
+		if account, err := b.mall.Wallet(ctx, b.getMallToken(user.ID)); err == nil {
+			balanceDisplay = account.Balance
+		}
 	}
 	currency := envOr("CURRENCY_SYMBOL", "¥")
 	shopName := envOr("SHOP_NAME", "✨ Demo机器人")
@@ -905,9 +909,9 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 			log.Printf("load Dujiao-Next site config: %v", err)
 		}
 	}
-	text := fmt.Sprintf("%s\n\n%s\n\n👋 %s\n\n👤 ID: %d\n💰 %s: %s%.2f\n📦 %s: %d\n💳 %s: %s%.2f\n\n👇 %s",
+	text := fmt.Sprintf("%s\n\n%s\n\n👋 %s\n\n👤 ID: %d\n💰 %s: %s%s\n📦 %s: %d\n💳 %s: %s%.2f\n\n👇 %s",
 		shopName, envOr("SHOP_DESCRIPTION", "Dujiao-Next 商城机器人"),
-		localized(lang, "greeting"), user.ID, localized(lang, "balance"), currency, stats.WalletBalance,
+		localized(lang, "greeting"), user.ID, localized(lang, "balance"), currency, balanceDisplay,
 		localized(lang, "completed_orders"), stats.CompletedOrders, localized(lang, "total_spent"), currency, stats.TotalSpent,
 		localized(lang, "choose_action"))
 	text = strings.ReplaceAll(text, "{name}", name)
