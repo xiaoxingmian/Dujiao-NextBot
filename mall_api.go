@@ -61,6 +61,32 @@ type MallUserProfile struct {
 	TotalRecharged string `json:"total_recharged"`
 }
 
+type MallPaymentChannel struct {
+	ID uint `json:"id"`
+	Name string `json:"name"`
+	ProviderType string `json:"provider_type"`
+	ChannelType string `json:"channel_type"`
+	InteractionMode string `json:"interaction_mode"`
+	Icon string `json:"icon"`
+}
+
+type MallRechargeResult struct {
+	RechargeNo string `json:"recharge_no"`
+	RechargeStatus string `json:"recharge_status"`
+	PaymentID uint `json:"payment_id"`
+	ProviderType string `json:"provider_type"`
+	ChannelType string `json:"channel_type"`
+	InteractionMode string `json:"interaction_mode"`
+	PayURL string `json:"pay_url"`
+	QRCode string `json:"qr_code"`
+	WalletAddress string `json:"wallet_address"`
+	ChainAmount string `json:"chain_amount"`
+	Chain string `json:"chain"`
+	TokenID string `json:"token_id"`
+	ExpiresAt string `json:"expires_at"`
+	Status string `json:"status"`
+}
+
 type MallWalletAccount struct {
 	Balance string `json:"balance"`
 }
@@ -240,6 +266,28 @@ func (c *MallClient) OrdersPage(ctx context.Context, token, status string, page,
 func (c *MallClient) Wallet(ctx context.Context, token string) (MallWalletAccount, error) {
 	var response APIEnvelope[MallWalletAccount]
 	err := c.request(ctx, http.MethodGet, "/wallet", nil, token, nil, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+
+func (c *MallClient) WalletPaymentChannels(ctx context.Context, token, amount string) ([]MallPaymentChannel, error) {
+	var response APIEnvelope[[]MallPaymentChannel]
+	err := c.post(ctx, "/wallet/payment-channels", token, map[string]string{"amount": strings.TrimSpace(amount)}, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+
+func (c *MallClient) WalletRecharge(ctx context.Context, token, amount string, channelID uint) (MallRechargeResult, error) {
+	var response APIEnvelope[MallRechargeResult]
+	payload := map[string]any{"amount": strings.TrimSpace(amount), "channel_id": channelID}
+	err := c.post(ctx, "/wallet/recharge", token, payload, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+
+func (c *MallClient) CaptureRechargePayment(ctx context.Context, token string, paymentID uint) (MallRechargeResult, error) {
+	var response APIEnvelope[MallRechargeResult]
+	err := c.post(ctx, fmt.Sprintf("/wallet/recharge/payments/%d/capture", paymentID), token, map[string]any{}, &response)
 	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
 	return response.Data, err
 }
