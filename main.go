@@ -425,13 +425,13 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 		_ = b.send(ctx, chatID, localized(lang, "affiliate_not_open"), markup)
 		return
 	}
-	message := fmt.Sprintf("%s\\n\\n%s: %s\\n%s: %d\\n%s: %d\\n%s: %.2f%%\\n\\n%s: %s\\n%s: %s\\n%s: %s",
+	message := fmt.Sprintf("%s\n\n%s: %s\n%s: %d\n%s: %d\n%s: %.2f%%\n\n%s: %s\n%s: %s\n%s: %s",
 		localized(lang, "affiliate_title"), localized(lang, "affiliate_code"), d.AffiliateCode,
 		localized(lang, "affiliate_clicks"), d.ClickCount, localized(lang, "affiliate_orders"), d.ValidOrderCount,
 		localized(lang, "affiliate_conversion"), d.ConversionRate, localized(lang, "affiliate_pending"), d.PendingCommission,
 		localized(lang, "affiliate_available"), d.AvailableCommission, localized(lang, "affiliate_withdrawn"), d.WithdrawnCommission)
 	if d.PromotionPath != "" {
-		message += "\\n\\n" + localized(lang, "affiliate_link") + ": " + strings.TrimRight(b.mall.baseURL, "/") + d.PromotionPath
+		message += "\n\n" + localized(lang, "affiliate_link") + ": " + strings.TrimRight(b.mall.baseURL, "/") + d.PromotionPath
 	}
 	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text: localized(lang, "back_home"), CallbackData: "menu:home"}}}}
 	_ = b.send(ctx, chatID, message, markup)
