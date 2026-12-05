@@ -108,9 +108,7 @@ func main() {
 		language TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	)
-	// Upgrade databases created by earlier bot versions. Ignore duplicate-column errors.
-	_, _ = db.Exec("ALTER TABLE users ADD COLUMN mall_token TEXT NOT NULL DEFAULT ''")`); err != nil {
+	)`); err != nil {
 		log.Fatal(err)
 	}
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS user_stats (
@@ -118,6 +116,16 @@ func main() {
 		wallet_balance REAL NOT NULL DEFAULT 0,
 		completed_orders INTEGER NOT NULL DEFAULT 0,
 		total_spent REAL NOT NULL DEFAULT 0
+	)`); err != nil {
+		log.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS purchase_sessions (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		telegram_id INTEGER NOT NULL,
+		product_slug TEXT NOT NULL,
+		category_id INTEGER NOT NULL DEFAULT 0,
+		quantity INTEGER NOT NULL DEFAULT 1,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	)`); err != nil {
 		log.Fatal(err)
 	}
@@ -360,6 +368,23 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	case q.Data == "products:back":
 		b.answerCallback(ctx, q.ID, "")
 		b.sendCategories(ctx, chatID, lang)
+	case strings.HasPrefix(q.Data, "buy:"):
+		b.answerCallback(ctx, q.ID, "")
+		sessionID, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "buy:"), 10, 64)
+		if err == nil { b.showPurchaseQuantity(ctx, chatID, lang, q.From.ID, sessionID) }
+	case q.Data == "purchase:noop":
+		b.answerCallback(ctx, q.ID, "")
+	case strings.HasPrefix(q.Data, "purchase:"):
+		b.answerCallback(ctx, q.ID, "")
+		parts := strings.Split(q.Data, ":")
+		if len(parts) != 3 { return }
+		sessionID, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil { return }
+		switch parts[1] {
+		case "inc": b.changePurchaseQuantity(ctx, chatID, lang, q.From.ID, sessionID, 1)
+		case "dec": b.changePurchaseQuantity(ctx, chatID, lang, q.From.ID, sessionID, -1)
+		case "confirm": b.confirmPurchasePreview(ctx, chatID, lang, q.From.ID, sessionID)
+		}
 	default:
 		b.answerCallback(ctx, q.ID, "")
 		b.sendText(ctx, chatID, localized(lang, "coming_soon"))
@@ -433,11 +458,88 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang, slug st
 	stock := localized(lang,"in_stock")
 	if product.IsSoldOut { stock = localized(lang,"sold_out") }
 	message := fmt.Sprintf("🛍 %s\n\n%s\n\n💰 %s: %s\n📦 %s: %s", title, description, localized(lang,"price"), product.PriceAmount, localized(lang,"stock"), stock)
+	sessionID, sessionErr := b.createPurchaseSession(chatID, slug, product.CategoryID)
+	rows := [][]InlineKeyboardButton{}
+	if !product.IsSoldOut && sessionErr == nil {
+		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "buy_button"), CallbackData: fmt.Sprintf("buy:%d", sessionID)}})
+	}
+	rows = append(rows,
+		[]InlineKeyboardButton{{Text: localized(lang, "back_products"), CallbackData: fmt.Sprintf("products:category:%d", product.CategoryID)}},
+		[]InlineKeyboardButton{{Text: localized(lang, "back_home"), CallbackData: "menu:home"}},
+	)
+	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
+}
+
+type PurchaseSession struct {
+	ID int64
+	TelegramID int64
+	ProductSlug string
+	CategoryID int64
+	Quantity int
+}
+
+func (b *Bot) createPurchaseSession(userID int64, slug string, categoryID int64) (int64, error) {
+	result, err := b.db.Exec("INSERT INTO purchase_sessions (telegram_id, product_slug, category_id, quantity) VALUES (?, ?, ?, 1)", userID, slug, categoryID)
+	if err != nil { return 0, err }
+	return result.LastInsertId()
+}
+
+func (b *Bot) getPurchaseSession(userID, sessionID int64) (PurchaseSession, error) {
+	var session PurchaseSession
+	err := b.db.QueryRow("SELECT id, telegram_id, product_slug, category_id, quantity FROM purchase_sessions WHERE telegram_id=? AND id=?", userID, sessionID).
+		Scan(&session.ID, &session.TelegramID, &session.ProductSlug, &session.CategoryID, &session.Quantity)
+	return session, err
+}
+
+func (b *Bot) showPurchaseQuantity(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
+	session, err := b.getPurchaseSession(userID, sessionID)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
+	product, err := b.mall.Product(ctx, session.ProductSlug)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
+	if minQty < 1 { minQty = 1 }
+	if maxQty < minQty { maxQty = 99 }
+	if product.IsSoldOut { b.sendText(ctx, chatID, localized(lang, "sold_out")); return }
+	if session.Quantity < minQty { session.Quantity = minQty }
+	if session.Quantity > maxQty { session.Quantity = maxQty }
+	_, _ = b.db.Exec("UPDATE purchase_sessions SET quantity=? WHERE id=? AND telegram_id=?", session.Quantity, session.ID, userID)
+	message := fmt.Sprintf("%s\n\n%s\n%s: %s\n%s: %d", localized(lang, "quantity_title"), localizedValue(product.Title, lang), localized(lang, "price"), product.PriceAmount, localized(lang, "quantity"), session.Quantity)
 	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
-		{{Text: localized(lang,"back_products"), CallbackData: fmt.Sprintf("products:category:%d",product.CategoryID)}},
-		{{Text: localized(lang,"back_home"), CallbackData:"menu:home"}},
+		{{Text: "−", CallbackData: fmt.Sprintf("purchase:dec:%d", session.ID)}, {Text: fmt.Sprintf("%d", session.Quantity), CallbackData: "purchase:noop"}, {Text: "+", CallbackData: fmt.Sprintf("purchase:inc:%d", session.ID)}},
+		{{Text: localized(lang, "continue_button"), CallbackData: fmt.Sprintf("purchase:confirm:%d", session.ID)}},
+		{{Text: localized(lang, "back_products"), CallbackData: fmt.Sprintf("products:category:%d", session.CategoryID)}},
 	}}
-	_ = b.send(ctx,chatID,message,markup)
+	_ = b.send(ctx, chatID, message, markup)
+}
+
+func (b *Bot) changePurchaseQuantity(ctx context.Context, chatID int64, lang string, userID, sessionID int64, delta int) {
+	session, err := b.getPurchaseSession(userID, sessionID)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
+	product, err := b.mall.Product(ctx, session.ProductSlug)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
+	if minQty < 1 { minQty = 1 }
+	if maxQty < minQty { maxQty = 99 }
+	if product.IsSoldOut { b.sendText(ctx, chatID, localized(lang, "sold_out")); return }
+	next := session.Quantity + delta
+	if next < minQty { next = minQty }
+	if next > maxQty { next = maxQty }
+	_, _ = b.db.Exec("UPDATE purchase_sessions SET quantity=? WHERE id=? AND telegram_id=?", next, session.ID, userID)
+	b.showPurchaseQuantity(ctx, chatID, lang, userID, sessionID)
+}
+
+func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
+	session, err := b.getPurchaseSession(userID, sessionID)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
+	product, err := b.mall.Product(ctx, session.ProductSlug)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	if product.IsSoldOut { b.sendText(ctx, chatID, localized(lang, "sold_out")); return }
+	message := fmt.Sprintf("%s\n\n%s\n%s: %s\n%s: %d\n\n%s", localized(lang, "purchase_preview"), localizedValue(product.Title, lang), localized(lang, "price"), product.PriceAmount, localized(lang, "quantity"), session.Quantity, localized(lang, "checkout_unavailable"))
+	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
+		{{Text: localized(lang, "back_quantity"), CallbackData: fmt.Sprintf("buy:%d", session.ID)}},
+		{{Text: localized(lang, "back_products"), CallbackData: fmt.Sprintf("products:category:%d", session.CategoryID)}},
+	}}
+	_ = b.send(ctx, chatID, message, markup)
 }
 
 type UserStats struct {
@@ -532,9 +634,9 @@ func (b *Bot) answerCallback(ctx context.Context, id, text string) {
 
 func localized(lang, key string) string {
 	dict := map[string]map[string]string{
-		"zh-CN": {"greeting":"你好呀，{name}！","mall_not_configured":"商城尚未配置，请稍后再试。","api_error":"暂时无法连接商城，请稍后重试。","no_categories":"暂无商品分类。","no_products":"该分类暂无商品。","select_category":"请选择商品分类：","product_list_title":"🛍 商品列表","price":"价格","stock":"库存","in_stock":"有库存","sold_out":"已售罄","back_home":"🏠 返回首页","back_categories":"‹ 分类","back_products":"‹ 商品列表","balance":"余额","completed_orders":"已完成订单","total_spent":"总消费","choose_action":"请选择操作","products":"🛍 开始购物","orders":"📦 我的订单","wallet":"💰 我的钱包","affiliate":"📣 推广返利","giftcard":"🎁 礼品卡兑换","language":"🌐 切换语言","help_button":"❓ 帮助中心","help":"使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助","unknown":"暂不支持此操作，请使用下方菜单。","coming_soon":"该功能正在开发中。"},
-		"zh-TW": {"greeting":"你好呀，{name}！","balance":"餘額","completed_orders":"已完成訂單","total_spent":"總消費","choose_action":"請選擇操作","products":"🛍 開始購物","orders":"📦 我的訂單","wallet":"💰 我的錢包","affiliate":"📣 推廣返利","giftcard":"🎁 禮品卡兌換","language":"🌐 切換語言","help_button":"❓ 幫助中心","help":"使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助","unknown":"暫不支援此操作，請使用下方選單。","coming_soon":"此功能正在開發中。"},
-		"en-US": {"greeting":"Hello, {name}!","mall_not_configured":"The store is not configured yet.","api_error":"Unable to reach the store. Please try again later.","no_categories":"No categories found.","no_products":"No products in this category.","select_category":"Choose a category:","product_list_title":"🛍 Products","price":"Price","stock":"Stock","in_stock":"In stock","sold_out":"Sold out","back_home":"🏠 Home","back_categories":"‹ Categories","back_products":"‹ Products","balance":"Balance","completed_orders":"Completed orders","total_spent":"Total spent","choose_action":"Please choose an action","products":"🛍 Shop","orders":"📦 My orders","wallet":"💰 My wallet","affiliate":"📣 Affiliate","giftcard":"🎁 Gift card","language":"🌐 Language","help_button":"❓ Help center","help":"Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help","unknown":"This action is not available yet. Please use the menu.","coming_soon":"This feature is under development."},
+		"zh-CN": {"greeting":"你好呀，{name}！","mall_not_configured":"商城尚未配置，请稍后再试。","api_error":"暂时无法连接商城，请稍后重试。","no_categories":"暂无商品分类。","no_products":"该分类暂无商品。","select_category":"请选择商品分类：","product_list_title":"🛍 商品列表","price":"价格","stock":"库存","in_stock":"有库存","sold_out":"已售罄","back_home":"🏠 返回首页","back_categories":"‹ 分类","back_products":"‹ 商品列表","balance":"余额","completed_orders":"已完成订单","total_spent":"总消费","choose_action":"请选择操作","products":"🛍 开始购物","orders":"📦 我的订单","wallet":"💰 我的钱包","affiliate":"📣 推广返利","giftcard":"🎁 礼品卡兑换","language":"🌐 切换语言","help_button":"❓ 帮助中心","help":"使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助","unknown":"暂不支持此操作，请使用下方菜单。","coming_soon":"该功能正在开发中。","buy_button":"🛒 立即购买","quantity_title":"🛒 确认购买数量","quantity":"数量","continue_button":"继续","purchase_expired":"购买会话已过期，请重新打开商品。","purchase_preview":"📋 订单预览","checkout_unavailable":"订单创建与支付尚未接入官方 Channel API，请稍后再试。","back_quantity":"‹ 修改数量"},
+		"zh-TW": {"greeting":"你好呀，{name}！","balance":"餘額","completed_orders":"已完成訂單","total_spent":"總消費","choose_action":"請選擇操作","products":"🛍 開始購物","orders":"📦 我的訂單","wallet":"💰 我的錢包","affiliate":"📣 推廣返利","giftcard":"🎁 禮品卡兌換","language":"🌐 切換語言","help_button":"❓ 幫助中心","help":"使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助","unknown":"暫不支援此操作，請使用下方選單。","coming_soon":"此功能正在開發中。","buy_button":"🛒 立即購買","quantity_title":"🛒 確認購買數量","quantity":"數量","continue_button":"繼續","purchase_expired":"購買工作階段已過期，請重新開啟商品。","purchase_preview":"📋 訂單預覽","checkout_unavailable":"訂單建立與付款尚未接入官方 Channel API，請稍後再試。","back_quantity":"‹ 修改數量"},
+		"en-US": {"greeting":"Hello, {name}!","mall_not_configured":"The store is not configured yet.","api_error":"Unable to reach the store. Please try again later.","no_categories":"No categories found.","no_products":"No products in this category.","select_category":"Choose a category:","product_list_title":"🛍 Products","price":"Price","stock":"Stock","in_stock":"In stock","sold_out":"Sold out","back_home":"🏠 Home","back_categories":"‹ Categories","back_products":"‹ Products","balance":"Balance","completed_orders":"Completed orders","total_spent":"Total spent","choose_action":"Please choose an action","products":"🛍 Shop","orders":"📦 My orders","wallet":"💰 My wallet","affiliate":"📣 Affiliate","giftcard":"🎁 Gift card","language":"🌐 Language","help_button":"❓ Help center","help":"Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help","unknown":"This action is not available yet. Please use the menu.","coming_soon":"This feature is under development.","buy_button":"🛒 Buy now","quantity_title":"🛒 Select quantity","quantity":"Quantity","continue_button":"Continue","purchase_expired":"This purchase session expired. Please reopen the product.","purchase_preview":"📋 Order preview","checkout_unavailable":"Order creation and payment are not connected to the official Channel API yet.","back_quantity":"‹ Change quantity"},
 	}
 	if messages, ok := dict[lang]; ok { if value, ok := messages[key]; ok { return value } }
 	return dict["zh-CN"][key]
