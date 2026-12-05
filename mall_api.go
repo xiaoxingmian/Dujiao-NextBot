@@ -179,7 +179,6 @@ type MallSKU struct {
 
 type MallProduct struct {
 	ID uint `json:"id"`
-	FulfillmentType string `json:"fulfillment_type"`
 	ManualFormSchema map[string]any `json:"manual_form_schema"`
 	SKUs []MallSKU `json:"skus"`
 	CategoryID           int64             `json:"category_id"`
