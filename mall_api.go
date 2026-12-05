@@ -196,6 +196,19 @@ func (c *MallClient) Orders(ctx context.Context, token, status string) ([]MallOr
 	return response.Data, page, err
 }
 
+func (c *MallClient) OrdersPage(ctx context.Context, token, status string, page, pageSize int) ([]MallOrder, Pagination, error) {
+	query := url.Values{"page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(pageSize)}}
+	if status != "" { query.Set("status", status) }
+	var response APIEnvelope[[]MallOrder]
+	err := c.request(ctx, http.MethodGet, "/orders", query, token, nil, &response)
+	if err == nil && response.StatusCode != 0 {
+		err = fmt.Errorf("Dujiao-Next API: %s", response.Message)
+	}
+	pagination := Pagination{}
+	if response.Pagination != nil { pagination = *response.Pagination }
+	return response.Data, pagination, err
+}
+
 func (c *MallClient) SiteConfig(ctx context.Context) (MallSiteConfig, error) {
 	var response APIEnvelope[MallSiteConfig]
 	err := c.get(ctx, "/public/config", nil, &response)
