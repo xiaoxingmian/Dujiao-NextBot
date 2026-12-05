@@ -87,6 +87,49 @@ type MallRechargeResult struct {
 	Status string `json:"status"`
 }
 
+
+type MallOrderItemInput struct {
+	ProductID uint `json:"product_id"`
+	SKUID uint `json:"sku_id,omitempty"`
+	Quantity int `json:"quantity"`
+	FulfillmentType string `json:"fulfillment_type,omitempty"`
+}
+type MallOrderPreview struct {
+	Currency string `json:"currency"`
+	TotalAmount string `json:"total_amount"`
+}
+type MallCreateAndPayResult struct {
+	OrderNo string `json:"order_no"`
+	OrderPaid bool `json:"order_paid"`
+	PaymentID uint `json:"payment_id"`
+	PayURL string `json:"pay_url"`
+	QRCode string `json:"qr_code"`
+	WalletAddress string `json:"wallet_address"`
+	ChainAmount string `json:"chain_amount"`
+	Chain string `json:"chain"`
+	ExpiresAt string `json:"expires_at"`
+	PaymentError string `json:"payment_error"`
+	OnlinePayAmount string `json:"online_pay_amount"`
+	WalletPaidAmount string `json:"wallet_paid_amount"`
+}
+type MallOrderDetail struct {
+	OrderNo string `json:"order_no"`
+	Status string `json:"status"`
+	Currency string `json:"currency"`
+	TotalAmount string `json:"total_amount"`
+	Fulfillment *struct {
+		Status string `json:"status"`
+		Payload string `json:"payload"`
+	} `json:"fulfillment"`
+}
+type MallPaymentChannel struct {
+	ID uint `json:"id"`
+	Name string `json:"name"`
+	ProviderType string `json:"provider_type"`
+	ChannelType string `json:"channel_type"`
+	InteractionMode string `json:"interaction_mode"`
+}
+
 type MallWalletAccount struct {
 	Balance string `json:"balance"`
 }
@@ -133,7 +176,20 @@ type MallCategory struct {
 	SortOrder int               `json:"sort_order"`
 }
 
+type MallSKU struct {
+	ID uint `json:"id"`
+	SKUCode string `json:"sku_code"`
+	SpecValues map[string]any `json:"spec_values"`
+	PriceAmount string `json:"price_amount"`
+	IsSoldOut bool `json:"is_sold_out"`
+	IsActive bool `json:"is_active"`
+}
+
 type MallProduct struct {
+	ID uint `json:"id"`
+	FulfillmentType string `json:"fulfillment_type"`
+	ManualFormSchema map[string]any `json:"manual_form_schema"`
+	SKUs []MallSKU `json:"skus"`
 	CategoryID           int64             `json:"category_id"`
 	Slug                 string            `json:"slug"`
 	Title                map[string]string `json:"title"`
@@ -261,6 +317,38 @@ func (c *MallClient) OrdersPage(ctx context.Context, token, status string, page,
 	pagination := Pagination{}
 	if response.Pagination != nil { pagination = *response.Pagination }
 	return response.Data, pagination, err
+}
+
+
+func (c *MallClient) PreviewOrder(ctx context.Context, token string, items []MallOrderItemInput) (MallOrderPreview, error) {
+	var response APIEnvelope[MallOrderPreview]
+	err := c.post(ctx, "/orders/preview", token, map[string]any{"items": items}, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+func (c *MallClient) OrderPaymentChannels(ctx context.Context, token, amount string, items []MallOrderItemInput) ([]MallPaymentChannel, error) {
+	var response APIEnvelope[[]MallPaymentChannel]
+	err := c.post(ctx, "/order/payment-channels", token, map[string]any{"amount": amount, "items": items}, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+func (c *MallClient) CreateOrderAndPay(ctx context.Context, token string, items []MallOrderItemInput, channelID uint, useBalance bool) (MallCreateAndPayResult, error) {
+	var response APIEnvelope[MallCreateAndPayResult]
+	err := c.post(ctx, "/orders/create-and-pay", token, map[string]any{"items": items, "channel_id": channelID, "use_balance": useBalance}, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+func (c *MallClient) CaptureOrderPayment(ctx context.Context, token string, paymentID uint) error {
+	var response APIEnvelope[map[string]any]
+	err := c.post(ctx, fmt.Sprintf("/payments/%d/capture", paymentID), token, map[string]any{}, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return err
+}
+func (c *MallClient) OrderDetail(ctx context.Context, token, orderNo string) (MallOrderDetail, error) {
+	var response APIEnvelope[MallOrderDetail]
+	err := c.request(ctx, http.MethodGet, "/orders/"+url.PathEscape(orderNo), nil, token, nil, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
 }
 
 func (c *MallClient) Wallet(ctx context.Context, token string) (MallWalletAccount, error) {
