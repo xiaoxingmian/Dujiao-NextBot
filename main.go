@@ -1,0 +1,324 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+const telegramAPI = "https://api.telegram.org/bot"
+
+type TelegramResponse[T any] struct {
+	OK     bool   `json:"ok"`
+	Result T      `json:"result"`
+	Desc   string `json:"description"`
+}
+
+type Update struct {
+	UpdateID      int            `json:"update_id"`
+	Message       *Message       `json:"message"`
+	CallbackQuery *CallbackQuery `json:"callback_query"`
+}
+
+type Message struct {
+	MessageID int  `json:"message_id"`
+	From      User `json:"from"`
+	Chat      Chat `json:"chat"`
+	Text      string `json:"text"`
+}
+
+type User struct {
+	ID        int64  `json:"id"`
+	FirstName string `json:"first_name"`
+	Username  string `json:"username"`
+}
+
+type Chat struct {
+	ID int64 `json:"id"`
+}
+
+type CallbackQuery struct {
+	ID      string   `json:"id"`
+	From    User     `json:"from"`
+	Message *Message `json:"message"`
+	Data    string   `json:"data"`
+}
+
+type InlineKeyboardButton struct {
+	Text         string `json:"text"`
+	CallbackData string `json:"callback_data,omitempty"`
+}
+
+type ReplyMarkup struct {
+	InlineKeyboard [][]InlineKeyboardButton `json:"inline_keyboard"`
+}
+
+type Bot struct {
+	token string
+	db    *sql.DB
+	http  *http.Client
+}
+
+var languageNames = map[string]string{
+	"zh-CN": "简体中文",
+	"zh-TW": "繁體中文",
+	"en-US": "English",
+}
+
+func main() {
+	token := strings.TrimSpace(os.Getenv("TELEGRAM_BOT_TOKEN"))
+	if token == "" {
+		log.Fatal("TELEGRAM_BOT_TOKEN is required")
+	}
+
+	dbPath := os.Getenv("DATABASE_PATH")
+	if dbPath == "" {
+		dbPath = "./data/bot.db"
+	}
+	if err := os.MkdirAll("./data", 0700); err != nil {
+		log.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS users (
+		telegram_id INTEGER PRIMARY KEY,
+		username TEXT NOT NULL DEFAULT '',
+		first_name TEXT NOT NULL DEFAULT '',
+		language TEXT NOT NULL DEFAULT '',
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		log.Fatal(err)
+	}
+
+	bot := &Bot{token: token, db: db, http: &http.Client{Timeout: 40 * time.Second}}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	log.Println("Dujiao-Next Telegram Bot starting (long polling)")
+	if err := bot.poll(ctx); err != nil && !errors.Is(err, context.Canceled) {
+		log.Fatal(err)
+	}
+}
+
+func (b *Bot) api(ctx context.Context, method string, payload any, out any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, telegramAPI+b.token+"/"+method, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := b.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	var result TelegramResponse[json.RawMessage]
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return err
+	}
+	if !result.OK {
+		return fmt.Errorf("Telegram %s: %s", method, result.Desc)
+	}
+	if out != nil {
+		return json.Unmarshal(result.Result, out)
+	}
+	return nil
+}
+
+func (b *Bot) poll(ctx context.Context) error {
+	var offset int
+	for {
+		var updates []Update
+		err := b.api(ctx, "getUpdates", map[string]any{
+			"offset": offset, "timeout": 30,
+			"allowed_updates": []string{"message", "callback_query"},
+		}, &updates)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			log.Printf("poll error: %v", err)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(3 * time.Second):
+			}
+			continue
+		}
+		for _, update := range updates {
+			offset = update.UpdateID + 1
+			if update.Message != nil {
+				b.handleMessage(ctx, update.Message)
+			}
+			if update.CallbackQuery != nil {
+				b.handleCallback(ctx, update.CallbackQuery)
+			}
+		}
+	}
+}
+
+func (b *Bot) upsertUser(user User) error {
+	_, err := b.db.Exec(`INSERT INTO users (telegram_id, username, first_name)
+		VALUES (?, ?, ?)
+		ON CONFLICT(telegram_id) DO UPDATE SET
+		username=excluded.username, first_name=excluded.first_name,
+		updated_at=CURRENT_TIMESTAMP`, user.ID, user.Username, user.FirstName)
+	return err
+}
+
+func (b *Bot) getLanguage(id int64) string {
+	var lang string
+	if err := b.db.QueryRow("SELECT language FROM users WHERE telegram_id = ?", id).Scan(&lang); err != nil {
+		return ""
+	}
+	return lang
+}
+
+func (b *Bot) setLanguage(user User, lang string) error {
+	if _, ok := languageNames[lang]; !ok {
+		return fmt.Errorf("unsupported language %q", lang)
+	}
+	if err := b.upsertUser(user); err != nil {
+		return err
+	}
+	_, err := b.db.Exec("UPDATE users SET language=?, updated_at=CURRENT_TIMESTAMP WHERE telegram_id=?", lang, user.ID)
+	return err
+}
+
+func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
+	if msg.From.ID == 0 || msg.Chat.ID == 0 {
+		return
+	}
+	if err := b.upsertUser(msg.From); err != nil {
+		log.Printf("save user: %v", err)
+		return
+	}
+	command := strings.ToLower(strings.Fields(msg.Text)[0])
+	switch command {
+	case "/start":
+		if lang := b.getLanguage(msg.From.ID); lang == "" {
+			b.sendLanguagePicker(ctx, msg.Chat.ID)
+		} else {
+			b.sendHome(ctx, msg.Chat.ID, lang)
+		}
+	case "/language":
+		b.sendLanguagePicker(ctx, msg.Chat.ID)
+	case "/help":
+		lang := b.getLanguage(msg.From.ID)
+		if lang == "" {
+			b.sendLanguagePicker(ctx, msg.Chat.ID)
+			return
+		}
+		b.sendText(ctx, msg.Chat.ID, localized(lang, "help"))
+	default:
+		if strings.TrimSpace(msg.Text) != "" {
+			lang := b.getLanguage(msg.From.ID)
+			if lang == "" {
+				b.sendLanguagePicker(ctx, msg.Chat.ID)
+			} else {
+				b.sendText(ctx, msg.Chat.ID, localized(lang, "unknown"))
+			}
+		}
+	}
+}
+
+func (b *Bot) sendLanguagePicker(ctx context.Context, chatID int64) {
+	text := "🌐 请选择您的语言 / Please select your language:"
+	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{
+		{Text: "🇨🇳 简体中文", CallbackData: "lang:zh-CN"},
+		{Text: "🇹🇼 繁體中文", CallbackData: "lang:zh-TW"},
+		{Text: "🇺🇸 English", CallbackData: "lang:en-US"},
+	}}}
+	if err := b.send(ctx, chatID, text, markup); err != nil {
+		log.Printf("send language picker: %v", err)
+	}
+}
+
+func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
+	if q == nil {
+		return
+	}
+	if strings.HasPrefix(q.Data, "lang:") {
+		lang := strings.TrimPrefix(q.Data, "lang:")
+		if err := b.setLanguage(q.From, lang); err != nil {
+			log.Printf("set language: %v", err)
+			b.answerCallback(ctx, q.ID, "Language selection failed")
+			return
+		}
+		b.answerCallback(ctx, q.ID, "OK")
+		chatID := q.From.ID
+		if q.Message != nil {
+			chatID = q.Message.Chat.ID
+		}
+		b.sendHome(ctx, chatID, lang)
+	}
+}
+
+func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string) {
+	text := localized(lang, "welcome")
+	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
+		{{Text: localized(lang, "products"), CallbackData: "menu:products"}, {Text: localized(lang, "orders"), CallbackData: "menu:orders"}},
+		{{Text: localized(lang, "wallet"), CallbackData: "menu:wallet"}, {Text: localized(lang, "language"), CallbackData: "menu:language"}},
+		{{Text: localized(lang, "help_button"), CallbackData: "menu:help"}},
+	}}
+	if err := b.send(ctx, chatID, text, markup); err != nil {
+		log.Printf("send home: %v", err)
+	}
+}
+
+func (b *Bot) sendText(ctx context.Context, chatID int64, text string) {
+	if err := b.send(ctx, chatID, text, ReplyMarkup{}); err != nil {
+		log.Printf("send message: %v", err)
+	}
+}
+
+func (b *Bot) send(ctx context.Context, chatID int64, text string, markup ReplyMarkup) error {
+	payload := map[string]any{"chat_id": chatID, "text": text}
+	if len(markup.InlineKeyboard) > 0 {
+		payload["reply_markup"] = markup
+	}
+	return b.api(ctx, "sendMessage", payload, nil)
+}
+
+func (b *Bot) answerCallback(ctx context.Context, id, text string) {
+	_ = b.api(ctx, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": text}, nil)
+}
+
+func localized(lang, key string) string {
+	dict := map[string]map[string]string{
+		"zh-CN": {"welcome": "欢迎使用商城！\n请选择下方功能。", "products": "🛍 商品", "orders": "📦 我的订单", "wallet": "💰 我的钱包", "language": "🌐 切换语言", "help_button": "❓ 帮助", "help": "使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助", "unknown": "暂不支持此操作，请使用下方菜单。"},
+		"zh-TW": {"welcome": "歡迎使用商城！\n請選擇下方功能。", "products": "🛍 商品", "orders": "📦 我的訂單", "wallet": "💰 我的錢包", "language": "🌐 切換語言", "help_button": "❓ 幫助", "help": "使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助", "unknown": "暫不支援此操作，請使用下方選單。"},
+		"en-US": {"welcome": "Welcome to the store!\nPlease choose an option below.", "products": "🛍 Products", "orders": "📦 My orders", "wallet": "💰 My wallet", "language": "🌐 Language", "help_button": "❓ Help", "help": "Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help", "unknown": "This action is not available yet. Please use the menu."},
+	}
+	if messages, ok := dict[lang]; ok {
+		if value, ok := messages[key]; ok {
+			return value
+		}
+	}
+	return dict["zh-CN"][key]
+}
+
+var _ = strconv.Itoa
+var _ = url.Values{}
