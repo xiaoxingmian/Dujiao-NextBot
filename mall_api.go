@@ -122,14 +122,6 @@ type MallOrderDetail struct {
 		Payload string `json:"payload"`
 	} `json:"fulfillment"`
 }
-type MallPaymentChannel struct {
-	ID uint `json:"id"`
-	Name string `json:"name"`
-	ProviderType string `json:"provider_type"`
-	ChannelType string `json:"channel_type"`
-	InteractionMode string `json:"interaction_mode"`
-}
-
 type MallWalletAccount struct {
 	Balance string `json:"balance"`
 }
