@@ -142,8 +142,19 @@ func main() {
 		category_id INTEGER NOT NULL DEFAULT 0,
 		quantity INTEGER NOT NULL DEFAULT 1,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	)`); err != nil {
+	`); err != nil {
 		log.Fatal(err)
+	}
+
+	for _, migration := range []string{
+		"ALTER TABLE purchase_sessions ADD COLUMN sku_id INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE purchase_sessions ADD COLUMN order_no TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE purchase_sessions ADD COLUMN payment_id INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE purchase_sessions ADD COLUMN order_created INTEGER NOT NULL DEFAULT 0",
+	} {
+		if _, err := db.Exec(migration); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+			log.Printf("purchase session migration: %v", err)
+		}
 	}
 
 	var mall *MallClient
@@ -434,7 +445,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	case strings.HasPrefix(q.Data, "products:item:"):
 		b.answerCallback(ctx, q.ID, "")
 		slug := strings.TrimPrefix(q.Data, "products:item:")
-		b.sendProductDetail(ctx, chatID, lang, slug)
+		b.sendProductDetail(ctx, chatID, lang, q.From.ID, slug)
 	case q.Data == "products:back":
 		b.answerCallback(ctx, q.ID, "")
 		b.sendCategories(ctx, chatID, lang)
@@ -444,6 +455,26 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		if err == nil { b.showPurchaseQuantity(ctx, chatID, lang, q.From.ID, sessionID) }
 	case q.Data == "purchase:noop":
 		b.answerCallback(ctx, q.ID, "")
+	case strings.HasPrefix(q.Data, "purchase:choose:"):
+		b.answerCallback(ctx, q.ID, "")
+		sid, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "purchase:choose:"), 10, 64)
+		if err == nil { if session, e := b.getPurchaseSession(q.From.ID, sid); e == nil { if product, e := b.mall.Product(ctx, session.ProductSlug); e == nil { b.sendSKUChoices(ctx, chatID, lang, q.From.ID, sid, product) } } }
+	case strings.HasPrefix(q.Data, "purchase:sku:"):
+		b.answerCallback(ctx, q.ID, "")
+		parts := strings.Split(q.Data, ":")
+		if len(parts) == 4 { sid, e1 := strconv.ParseInt(parts[2], 10, 64); sku, e2 := strconv.ParseUint(parts[3], 10, 32); if e1 == nil && e2 == nil { b.selectPurchaseSKU(ctx, chatID, lang, q.From.ID, sid, uint(sku)) } }
+	case strings.HasPrefix(q.Data, "purchase:channel:"):
+		b.answerCallback(ctx, q.ID, "")
+		parts := strings.Split(q.Data, ":")
+		if len(parts) == 4 { sid, e1 := strconv.ParseInt(parts[2], 10, 64); channel, e2 := strconv.ParseUint(parts[3], 10, 32); if e1 == nil && e2 == nil { b.createProductOrder(ctx, chatID, lang, q.From.ID, sid, uint(channel)) } }
+	case strings.HasPrefix(q.Data, "purchase:wallet:"):
+		b.answerCallback(ctx, q.ID, "")
+		sid, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "purchase:wallet:"), 10, 64)
+		if err == nil { b.createProductOrder(ctx, chatID, lang, q.From.ID, sid, 0) }
+	case strings.HasPrefix(q.Data, "purchase:check:"):
+		b.answerCallback(ctx, q.ID, "")
+		sid, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "purchase:check:"), 10, 64)
+		if err == nil { b.checkProductOrder(ctx, chatID, lang, q.From.ID, sid) }
 	case strings.HasPrefix(q.Data, "purchase:"):
 		b.answerCallback(ctx, q.ID, "")
 		parts := strings.Split(q.Data, ":")
@@ -757,7 +788,7 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, ca
 	_ = b.send(ctx, chatID, localized(lang,"product_list_title"), ReplyMarkup{InlineKeyboard:rows})
 }
 
-func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang, slug string) {
+func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, userID int64, slug string) {
 	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
 	product, err := b.mall.Product(ctx, slug)
 	if err != nil {
@@ -771,9 +802,11 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang, slug st
 	stock := localized(lang,"in_stock")
 	if product.IsSoldOut { stock = localized(lang,"sold_out") }
 	message := fmt.Sprintf("🛍 %s\n\n%s\n\n💰 %s: %s\n📦 %s: %s", title, description, localized(lang,"price"), product.PriceAmount, localized(lang,"stock"), stock)
-	sessionID, sessionErr := b.createPurchaseSession(chatID, slug, product.CategoryID)
+	defaultSKU := uint(0)
+	if len(product.SKUs) > 0 { for _, sku := range product.SKUs { if sku.IsActive && !sku.IsSoldOut { defaultSKU = sku.ID; break } } }
+	sessionID, sessionErr := b.createPurchaseSession(userID, slug, product.CategoryID, defaultSKU)
 	rows := [][]InlineKeyboardButton{}
-	if !product.IsSoldOut && sessionErr == nil {
+	if !product.IsSoldOut && sessionErr == nil && (len(product.SKUs) == 0 || defaultSKU > 0) {
 		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "buy_button"), CallbackData: fmt.Sprintf("buy:%d", sessionID)}})
 	}
 	rows = append(rows,
@@ -789,70 +822,119 @@ type PurchaseSession struct {
 	ProductSlug string
 	CategoryID int64
 	Quantity int
+	SKUID uint
+	OrderNo string
+	PaymentID uint
+	OrderCreated int
 }
 
-func (b *Bot) createPurchaseSession(userID int64, slug string, categoryID int64) (int64, error) {
-	result, err := b.db.Exec("INSERT INTO purchase_sessions (telegram_id, product_slug, category_id, quantity) VALUES (?, ?, ?, 1)", userID, slug, categoryID)
+func (b *Bot) createPurchaseSession(userID int64, slug string, categoryID int64, skuID uint) (int64, error) {
+	result, err := b.db.Exec("INSERT INTO purchase_sessions (telegram_id, product_slug, category_id, quantity, sku_id) VALUES (?, ?, ?, 1, ?)", userID, slug, categoryID, skuID)
 	if err != nil { return 0, err }
 	return result.LastInsertId()
 }
 
 func (b *Bot) getPurchaseSession(userID, sessionID int64) (PurchaseSession, error) {
 	var session PurchaseSession
-	err := b.db.QueryRow("SELECT id, telegram_id, product_slug, category_id, quantity FROM purchase_sessions WHERE telegram_id=? AND id=?", userID, sessionID).
-		Scan(&session.ID, &session.TelegramID, &session.ProductSlug, &session.CategoryID, &session.Quantity)
+	err := b.db.QueryRow("SELECT id, telegram_id, product_slug, category_id, quantity, sku_id, order_no, payment_id, order_created FROM purchase_sessions WHERE telegram_id=? AND id=?", userID, sessionID).
+		Scan(&session.ID, &session.TelegramID, &session.ProductSlug, &session.CategoryID, &session.Quantity, &session.SKUID, &session.OrderNo, &session.PaymentID, &session.OrderCreated)
 	return session, err
 }
 
+func (b *Bot) purchaseItems(session PurchaseSession, product MallProduct) []MallOrderItemInput {
+	return []MallOrderItemInput{{ProductID: product.ID, SKUID: session.SKUID, Quantity: session.Quantity, FulfillmentType: product.FulfillmentType}}
+}
+func formatSKUSpec(sku MallSKU) string {
+	if len(sku.SpecValues) == 0 { if sku.SKUCode != "" { return sku.SKUCode }; return fmt.Sprintf("SKU #%d", sku.ID) }
+	keys := make([]string, 0, len(sku.SpecValues)); for key := range sku.SpecValues { keys = append(keys, key) }; sort.Strings(keys)
+	parts := make([]string, 0, len(keys)); for _, key := range keys { parts = append(parts, fmt.Sprintf("%s: %v", key, sku.SpecValues[key])) }
+	return strings.Join(parts, " / ")
+}
+func selectedSKU(product MallProduct, id uint) (MallSKU, bool) { for _, sku := range product.SKUs { if sku.ID == id { return sku, true } }; return MallSKU{}, false }
+func (b *Bot) sendSKUChoices(ctx context.Context, chatID int64, lang string, userID, sessionID int64, product MallProduct) {
+	rows := [][]InlineKeyboardButton{}
+	for _, sku := range product.SKUs { if !sku.IsActive || sku.IsSoldOut { continue }; label := fmt.Sprintf("%s · %s", formatSKUSpec(sku), sku.PriceAmount); if len(label)>60 { label=label[:57]+"..." }; rows=append(rows,[]InlineKeyboardButton{{Text:label,CallbackData:fmt.Sprintf("purchase:sku:%d:%d",sessionID,sku.ID)}}) }
+	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"back_products"),CallbackData:fmt.Sprintf("products:category:%d",product.CategoryID)}})
+	_ = b.send(ctx,chatID,localized(lang,"choose_sku"),ReplyMarkup{InlineKeyboard:rows})
+}
+func (b *Bot) selectPurchaseSKU(ctx context.Context, chatID int64, lang string, userID, sessionID int64, skuID uint) {
+	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
+	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	sku,ok:=selectedSKU(product,skuID);if !ok||!sku.IsActive||sku.IsSoldOut{b.sendText(ctx,chatID,localized(lang,"sold_out"));return}
+	_,_=b.db.Exec("UPDATE purchase_sessions SET sku_id=? WHERE id=? AND telegram_id=?",skuID,sessionID,userID)
+	b.showPurchaseQuantity(ctx,chatID,lang,userID,sessionID)
+}
 func (b *Bot) showPurchaseQuantity(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
-	session, err := b.getPurchaseSession(userID, sessionID)
-	if err != nil { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
-	product, err := b.mall.Product(ctx, session.ProductSlug)
-	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
-	minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
-	if minQty < 1 { minQty = 1 }
-	if maxQty < minQty { maxQty = 99 }
-	if product.IsSoldOut { b.sendText(ctx, chatID, localized(lang, "sold_out")); return }
-	if session.Quantity < minQty { session.Quantity = minQty }
-	if session.Quantity > maxQty { session.Quantity = maxQty }
-	_, _ = b.db.Exec("UPDATE purchase_sessions SET quantity=? WHERE id=? AND telegram_id=?", session.Quantity, session.ID, userID)
-	message := fmt.Sprintf("%s\n\n%s\n%s: %s\n%s: %d", localized(lang, "quantity_title"), localizedValue(product.Title, lang), localized(lang, "price"), product.PriceAmount, localized(lang, "quantity"), session.Quantity)
-	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
-		{{Text: "−", CallbackData: fmt.Sprintf("purchase:dec:%d", session.ID)}, {Text: fmt.Sprintf("%d", session.Quantity), CallbackData: "purchase:noop"}, {Text: "+", CallbackData: fmt.Sprintf("purchase:inc:%d", session.ID)}},
-		{{Text: localized(lang, "continue_button"), CallbackData: fmt.Sprintf("purchase:confirm:%d", session.ID)}},
-		{{Text: localized(lang, "back_products"), CallbackData: fmt.Sprintf("products:category:%d", session.CategoryID)}},
-	}}
-	_ = b.send(ctx, chatID, message, markup)
+	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
+	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	minQty,maxQty:=product.MinPurchaseQuantity,product.MaxPurchaseQuantity;if minQty<1{minQty=1};if maxQty<minQty{maxQty=99}
+	if product.IsSoldOut{b.sendText(ctx,chatID,localized(lang,"sold_out"));return}
+	price:=product.PriceAmount
+	if len(product.SKUs)>0{sku,ok:=selectedSKU(product,session.SKUID);if !ok||!sku.IsActive||sku.IsSoldOut{b.sendSKUChoices(ctx,chatID,lang,userID,sessionID,product);return};price=sku.PriceAmount}
+	if session.Quantity<minQty{session.Quantity=minQty};if session.Quantity>maxQty{session.Quantity=maxQty}
+	_,_=b.db.Exec("UPDATE purchase_sessions SET quantity=? WHERE id=? AND telegram_id=?",session.Quantity,session.ID,userID)
+	message:=fmt.Sprintf("%s\n\n%s\n%s: %s\n%s: %d",localized(lang,"quantity_title"),localizedValue(product.Title,lang),localized(lang,"price"),price,localized(lang,"quantity"),session.Quantity)
+	rows:=[][]InlineKeyboardButton{{{Text:"−",CallbackData:fmt.Sprintf("purchase:dec:%d",session.ID)},{Text:fmt.Sprintf("%d",session.Quantity),CallbackData:"purchase:noop"},{Text:"+",CallbackData:fmt.Sprintf("purchase:inc:%d",session.ID)}},{{Text:localized(lang,"continue_button"),CallbackData:fmt.Sprintf("purchase:confirm:%d",session.ID)}}}
+	if len(product.SKUs)>1{rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"change_sku"),CallbackData:fmt.Sprintf("purchase:choose:%d",session.ID)}})}
+	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"back_products"),CallbackData:fmt.Sprintf("products:category:%d",session.CategoryID)}})
+	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows})
 }
-
 func (b *Bot) changePurchaseQuantity(ctx context.Context, chatID int64, lang string, userID, sessionID int64, delta int) {
-	session, err := b.getPurchaseSession(userID, sessionID)
-	if err != nil { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
-	product, err := b.mall.Product(ctx, session.ProductSlug)
-	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
-	minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
-	if minQty < 1 { minQty = 1 }
-	if maxQty < minQty { maxQty = 99 }
-	if product.IsSoldOut { b.sendText(ctx, chatID, localized(lang, "sold_out")); return }
-	next := session.Quantity + delta
-	if next < minQty { next = minQty }
-	if next > maxQty { next = maxQty }
-	_, _ = b.db.Exec("UPDATE purchase_sessions SET quantity=? WHERE id=? AND telegram_id=?", next, session.ID, userID)
-	b.showPurchaseQuantity(ctx, chatID, lang, userID, sessionID)
+	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
+	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	minQty,maxQty:=product.MinPurchaseQuantity,product.MaxPurchaseQuantity;if minQty<1{minQty=1};if maxQty<minQty{maxQty=99}
+	next:=session.Quantity+delta;if next<minQty{next=minQty};if next>maxQty{next=maxQty}
+	_,_=b.db.Exec("UPDATE purchase_sessions SET quantity=? WHERE id=? AND telegram_id=?",next,session.ID,userID)
+	b.showPurchaseQuantity(ctx,chatID,lang,userID,sessionID)
 }
-
 func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
-	session, err := b.getPurchaseSession(userID, sessionID)
-	if err != nil { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
-	product, err := b.mall.Product(ctx, session.ProductSlug)
-	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
-	if product.IsSoldOut { b.sendText(ctx, chatID, localized(lang, "sold_out")); return }
-	message := fmt.Sprintf("%s\n\n%s\n%s: %s\n%s: %d\n\n%s", localized(lang, "purchase_preview"), localizedValue(product.Title, lang), localized(lang, "price"), product.PriceAmount, localized(lang, "quantity"), session.Quantity, localized(lang, "checkout_unavailable"))
-	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
-		{{Text: localized(lang, "back_quantity"), CallbackData: fmt.Sprintf("buy:%d", session.ID)}},
-		{{Text: localized(lang, "back_products"), CallbackData: fmt.Sprintf("products:category:%d", session.CategoryID)}},
-	}}
-	_ = b.send(ctx, chatID, message, markup)
+	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
+	if session.OrderCreated!=0{b.checkProductOrder(ctx,chatID,lang,userID,sessionID);return}
+	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	if product.IsSoldOut{b.sendText(ctx,chatID,localized(lang,"sold_out"));return}
+	if len(product.SKUs)>0{sku,ok:=selectedSKU(product,session.SKUID);if !ok||!sku.IsActive||sku.IsSoldOut{b.sendSKUChoices(ctx,chatID,lang,userID,sessionID,product);return}}
+	if product.FulfillmentType=="manual"&&len(product.ManualFormSchema)>0{b.sendText(ctx,chatID,localized(lang,"manual_form_not_supported"));return}
+	items:=b.purchaseItems(session,product)
+	preview,err:=b.mall.PreviewOrder(ctx,b.getMallToken(userID),items);if err!=nil{log.Printf("preview order: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	channels,err:=b.mall.OrderPaymentChannels(ctx,b.getMallToken(userID),preview.TotalAmount,items);if err!=nil{log.Printf("order payment channels: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	message:=fmt.Sprintf("%s\n\n%s\n%s: %s %s\n%s: %d",localized(lang,"purchase_preview"),localizedValue(product.Title,lang),localized(lang,"total_amount"),preview.TotalAmount,preview.Currency,localized(lang,"quantity"),session.Quantity)
+	rows:=[][]InlineKeyboardButton{{{Text:localized(lang,"pay_with_wallet"),CallbackData:fmt.Sprintf("purchase:wallet:%d",sessionID)}}}
+	for _,ch:=range channels{if ch.ID==0{continue};name:=strings.TrimSpace(ch.Name);if name==""{name=ch.ProviderType+"/"+ch.ChannelType};rows=append(rows,[]InlineKeyboardButton{{Text:name,CallbackData:fmt.Sprintf("purchase:channel:%d:%d",sessionID,ch.ID)}})}
+	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"back_quantity"),CallbackData:fmt.Sprintf("buy:%d",session.ID)}})
+	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows})
+}
+func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string, userID, sessionID int64, channelID uint) {
+	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
+	if session.OrderCreated!=0{b.checkProductOrder(ctx,chatID,lang,userID,sessionID);return}
+	res,err:=b.db.Exec("UPDATE purchase_sessions SET order_created=1 WHERE id=? AND telegram_id=? AND order_created=0",sessionID,userID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	changed,_:=res.RowsAffected();if changed==0{b.sendText(ctx,chatID,localized(lang,"order_creation_in_progress"));return}
+	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	if product.FulfillmentType=="manual"&&len(product.ManualFormSchema)>0{_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID);b.sendText(ctx,chatID,localized(lang,"manual_form_not_supported"));return}
+	result,err:=b.mall.CreateOrderAndPay(ctx,b.getMallToken(userID),b.purchaseItems(session,product),channelID,true)
+	if err!=nil{log.Printf("create product order: %v",err);b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"));return}
+	_,_=b.db.Exec("UPDATE purchase_sessions SET order_no=?,payment_id=? WHERE id=? AND telegram_id=?",result.OrderNo,result.PaymentID,sessionID,userID)
+	if result.OrderNo==""{b.sendText(ctx,chatID,localized(lang,"order_create_failed"));return}
+	message:=fmt.Sprintf("%s\n\n%s: %s",localized(lang,"order_created"),localized(lang,"order_number"),result.OrderNo)
+	if result.OrderPaid{message+="\n"+localized(lang,"order_paid")}
+	if result.OnlinePayAmount!=""{message+=fmt.Sprintf("\n%s: %s",localized(lang,"online_pay_amount"),result.OnlinePayAmount)}
+	if result.WalletPaidAmount!=""{message+=fmt.Sprintf("\n%s: %s",localized(lang,"wallet_paid_amount"),result.WalletPaidAmount)}
+	if result.PaymentError!=""{message+="\n"+localized(lang,"payment_pending")}
+	if result.PayURL!=""{message+="\n"+localized(lang,"payment_link")+": "+result.PayURL}
+	if result.WalletAddress!=""{message+="\n"+localized(lang,"wallet_address")+": "+result.WalletAddress}
+	rows:=[][]InlineKeyboardButton{}
+	if result.PayURL!=""{rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"open_payment"),URL:result.PayURL}})}
+	if result.PaymentID>0{rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"check_payment"),CallbackData:fmt.Sprintf("purchase:check:%d",sessionID)}})}
+	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"orders"),CallbackData:"menu:orders"}})
+	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows})
+}
+func (b *Bot) checkProductOrder(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
+	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
+	if session.OrderNo==""{b.sendText(ctx,chatID,localized(lang,"order_no_payment_info"));return}
+	if session.PaymentID>0{if err:=b.mall.CaptureOrderPayment(ctx,b.getMallToken(userID),session.PaymentID);err!=nil{log.Printf("capture order payment: %v",err)}}
+	order,err:=b.mall.OrderDetail(ctx,b.getMallToken(userID),session.OrderNo);if err!=nil{log.Printf("fetch order detail: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	message:=fmt.Sprintf("%s\n\n%s: %s\n%s: %s\n%s: %s %s",localized(lang,"order_status_updated"),localized(lang,"order_number"),order.OrderNo,localized(lang,"order_status"),order.Status,localized(lang,"total_amount"),order.TotalAmount,order.Currency)
+	if order.Fulfillment!=nil&&order.Fulfillment.Payload!=""{message+="\n\n"+localized(lang,"delivery_content")+":\n"+order.Fulfillment.Payload}
+	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:[][]InlineKeyboardButton{{{Text:localized(lang,"orders"),CallbackData:"menu:orders"},{Text:localized(lang,"back_home"),CallbackData:"menu:home"}}}})
 }
 
 type UserStats struct {
@@ -951,9 +1033,9 @@ func (b *Bot) answerCallback(ctx context.Context, id, text string) {
 
 func localized(lang, key string) string {
 	dict := map[string]map[string]string{
-		"zh-CN": {"greeting":"你好呀，{name}！","mall_not_configured":"商城尚未配置，请稍后再试。","api_error":"暂时无法连接商城，请稍后重试。","no_categories":"暂无商品分类。","no_products":"该分类暂无商品。","select_category":"请选择商品分类：","product_list_title":"🛍 商品列表","price":"价格","stock":"库存","in_stock":"有库存","sold_out":"已售罄","back_home":"🏠 返回首页","back_categories":"‹ 分类","back_products":"‹ 商品列表","balance":"余额","completed_orders":"已完成订单","total_spent":"总消费","choose_action":"请选择操作","products":"🛍 开始购物","orders":"📦 我的订单","wallet":"💰 我的钱包","affiliate":"📣 推广返利","giftcard":"🎁 礼品卡兑换","language":"🌐 切换语言","help_button":"❓ 帮助中心","help":"使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助","unknown":"暂不支持此操作，请使用下方菜单。","coming_soon":"该功能正在开发中。","affiliate_title":"📣 推广中心","affiliate_not_open":"你尚未开通推广功能。点击下方按钮申请开通。","affiliate_open":"开通推广","affiliate_open_failed":"开通推广失败，请确认商城已启用推广功能。","affiliate_code":"推广码","affiliate_clicks":"点击数","affiliate_orders":"有效订单","affiliate_conversion":"转化率","affiliate_pending":"待确认佣金","affiliate_available":"可提现佣金","affiliate_withdrawn":"已提现佣金","affiliate_link":"推广链接","giftcard_prompt":"🎁 请发送礼品卡兑换码：","giftcard_redeem_success":"✅ 礼品卡兑换成功！","giftcard_redeem_failed":"兑换失败：卡密无效、已使用、已停用或已过期，请检查后重试。","giftcard_captcha_required":"商城要求验证码，请先在商城网页完成礼品卡兑换。","giftcard_code":"卡密","giftcard_amount":"到账金额","cancel":"取消","recharge":"💳 钱包充值","recharge_amount_prompt":"请输入充值金额（例如 50）：","recharge_invalid_amount":"金额格式不正确，请重新输入。","recharge_no_channels":"当前金额没有可用的充值渠道。","recharge_choose_channel":"请选择支付渠道","recharge_session_expired":"充值会话已过期，请重新开始。","recharge_create_failed":"创建充值订单失败，请稍后重试。","recharge_created":"✅ 充值订单已创建","recharge_number":"充值单号","recharge_status":"状态","payment_link":"支付链接","wallet_address":"收款地址","chain_amount":"链上支付金额","open_payment":"打开支付页面","check_payment":"查询支付状态","recharge_check_failed":"暂时无法查询支付状态，请稍后重试。","recharge_check_result":"充值订单状态已刷新","wallet_title":"💰 我的钱包","total_recharged":"累计充值","orders_title":"📦 我的订单","orders_login_required":"请先重新发送 /start 完成商城账号登录。","no_orders":"暂时没有订单。","order_status":"状态","buy_button":"🛒 立即购买","quantity_title":"🛒 确认购买数量","quantity":"数量","continue_button":"继续","purchase_expired":"购买会话已过期，请重新打开商品。","purchase_preview":"📋 订单预览","checkout_unavailable":"订单创建与支付尚未接入官方 Channel API，请稍后再试。","back_quantity":"‹ 修改数量"},
-		"zh-TW": {"greeting":"你好呀，{name}！","balance":"餘額","completed_orders":"已完成訂單","total_spent":"總消費","choose_action":"請選擇操作","products":"🛍 開始購物","orders":"📦 我的訂單","wallet":"💰 我的錢包","affiliate":"📣 推廣返利","giftcard":"🎁 禮品卡兌換","language":"🌐 切換語言","help_button":"❓ 幫助中心","help":"使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助","unknown":"暫不支援此操作，請使用下方選單。","coming_soon":"此功能正在開發中。","affiliate_title":"📣 推廣中心","affiliate_not_open":"你尚未開通推廣功能。點擊下方按鈕申請開通。","affiliate_open":"開通推廣","affiliate_open_failed":"開通推廣失敗，請確認商城已啟用推廣功能。","affiliate_code":"推廣碼","affiliate_clicks":"點擊數","affiliate_orders":"有效訂單","affiliate_conversion":"轉換率","affiliate_pending":"待確認佣金","affiliate_available":"可提現佣金","affiliate_withdrawn":"已提現佣金","affiliate_link":"推廣連結","giftcard_prompt":"🎁 請傳送禮品卡兌換碼：","giftcard_redeem_success":"✅ 禮品卡兌換成功！","giftcard_redeem_failed":"兌換失敗：卡碼無效、已使用、已停用或已過期，請檢查後重試。","giftcard_captcha_required":"商城要求驗證碼，請先在商城網頁完成禮品卡兌換。","giftcard_code":"卡碼","giftcard_amount":"入帳金額","cancel":"取消","recharge":"💳 錢包儲值","recharge_amount_prompt":"請輸入儲值金額（例如 50）：","recharge_invalid_amount":"金額格式不正確，請重新輸入。","recharge_no_channels":"目前金額沒有可用的儲值渠道。","recharge_choose_channel":"請選擇付款渠道","recharge_session_expired":"儲值工作階段已過期，請重新開始。","recharge_create_failed":"建立儲值訂單失敗，請稍後重試。","recharge_created":"✅ 儲值訂單已建立","recharge_number":"儲值單號","recharge_status":"狀態","payment_link":"付款連結","wallet_address":"收款地址","chain_amount":"鏈上付款金額","open_payment":"開啟付款頁面","check_payment":"查詢付款狀態","recharge_check_failed":"暫時無法查詢付款狀態，請稍後重試。","recharge_check_result":"儲值訂單狀態已更新","wallet_title":"💰 我的錢包","total_recharged":"累計儲值","orders_title":"📦 我的訂單","orders_login_required":"請先重新發送 /start 完成商城帳號登入。","no_orders":"暫時沒有訂單。","order_status":"狀態","buy_button":"🛒 立即購買","quantity_title":"🛒 確認購買數量","quantity":"數量","continue_button":"繼續","purchase_expired":"購買工作階段已過期，請重新開啟商品。","purchase_preview":"📋 訂單預覽","checkout_unavailable":"訂單建立與付款尚未接入官方 Channel API，請稍後再試。","back_quantity":"‹ 修改數量"},
-		"en-US": {"greeting":"Hello, {name}!","mall_not_configured":"The store is not configured yet.","api_error":"Unable to reach the store. Please try again later.","no_categories":"No categories found.","no_products":"No products in this category.","select_category":"Choose a category:","product_list_title":"🛍 Products","price":"Price","stock":"Stock","in_stock":"In stock","sold_out":"Sold out","back_home":"🏠 Home","back_categories":"‹ Categories","back_products":"‹ Products","balance":"Balance","completed_orders":"Completed orders","total_spent":"Total spent","choose_action":"Please choose an action","products":"🛍 Shop","orders":"📦 My orders","wallet":"💰 My wallet","affiliate":"📣 Affiliate","giftcard":"🎁 Gift card","language":"🌐 Language","help_button":"❓ Help center","help":"Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help","unknown":"This action is not available yet. Please use the menu.","coming_soon":"This feature is under development.","affiliate_title":"📣 Affiliate center","affiliate_not_open":"You have not enabled affiliate yet. Tap below to apply.","affiliate_open":"Enable affiliate","affiliate_open_failed":"Could not enable affiliate. Check whether the store has enabled the program.","affiliate_code":"Referral code","affiliate_clicks":"Clicks","affiliate_orders":"Valid orders","affiliate_conversion":"Conversion rate","affiliate_pending":"Pending commission","affiliate_available":"Available commission","affiliate_withdrawn":"Withdrawn commission","affiliate_link":"Referral link","giftcard_prompt":"🎁 Send your gift card code:","giftcard_redeem_success":"✅ Gift card redeemed successfully!","giftcard_redeem_failed":"Redemption failed. The code may be invalid, used, disabled or expired.","giftcard_captcha_required":"The store requires a CAPTCHA. Please redeem the card on the storefront website.","giftcard_code":"Gift card","giftcard_amount":"Credited amount","cancel":"Cancel","recharge":"💳 Wallet recharge","recharge_amount_prompt":"Enter a recharge amount (for example, 50):","recharge_invalid_amount":"Invalid amount. Please enter a valid number.","recharge_no_channels":"No recharge channels are available for this amount.","recharge_choose_channel":"Choose a payment channel","recharge_session_expired":"Recharge session expired. Please start again.","recharge_create_failed":"Could not create the recharge order. Please try again.","recharge_created":"✅ Recharge order created","recharge_number":"Recharge number","recharge_status":"Status","payment_link":"Payment link","wallet_address":"Wallet address","chain_amount":"On-chain amount","open_payment":"Open payment page","check_payment":"Check payment status","recharge_check_failed":"Could not refresh payment status. Try again later.","recharge_check_result":"Recharge status refreshed","wallet_title":"💰 My wallet","total_recharged":"Total recharged","orders_title":"📦 My orders","orders_login_required":"Please send /start again to sign in to the store.","no_orders":"You have no orders yet.","order_status":"Status","buy_button":"🛒 Buy now","quantity_title":"🛒 Select quantity","quantity":"Quantity","continue_button":"Continue","purchase_expired":"This purchase session expired. Please reopen the product.","purchase_preview":"📋 Order preview","checkout_unavailable":"Order creation and payment are not connected to the official Channel API yet.","back_quantity":"‹ Change quantity"},
+		"zh-CN": {"greeting":"你好呀，{name}！","mall_not_configured":"商城尚未配置，请稍后再试。","api_error":"暂时无法连接商城，请稍后重试。","no_categories":"暂无商品分类。","no_products":"该分类暂无商品。","select_category":"请选择商品分类：","product_list_title":"🛍 商品列表","price":"价格","stock":"库存","in_stock":"有库存","sold_out":"已售罄","back_home":"🏠 返回首页","back_categories":"‹ 分类","back_products":"‹ 商品列表","balance":"余额","completed_orders":"已完成订单","total_spent":"总消费","choose_action":"请选择操作","products":"🛍 开始购物","orders":"📦 我的订单","wallet":"💰 我的钱包","affiliate":"📣 推广返利","giftcard":"🎁 礼品卡兑换","language":"🌐 切换语言","help_button":"❓ 帮助中心","help":"使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助","unknown":"暂不支持此操作，请使用下方菜单。","coming_soon":"该功能正在开发中。","affiliate_title":"📣 推广中心","affiliate_not_open":"你尚未开通推广功能。点击下方按钮申请开通。","affiliate_open":"开通推广","affiliate_open_failed":"开通推广失败，请确认商城已启用推广功能。","affiliate_code":"推广码","affiliate_clicks":"点击数","affiliate_orders":"有效订单","affiliate_conversion":"转化率","affiliate_pending":"待确认佣金","affiliate_available":"可提现佣金","affiliate_withdrawn":"已提现佣金","affiliate_link":"推广链接","giftcard_prompt":"🎁 请发送礼品卡兑换码：","giftcard_redeem_success":"✅ 礼品卡兑换成功！","giftcard_redeem_failed":"兑换失败：卡密无效、已使用、已停用或已过期，请检查后重试。","giftcard_captcha_required":"商城要求验证码，请先在商城网页完成礼品卡兑换。","giftcard_code":"卡密","giftcard_amount":"到账金额","cancel":"取消","recharge":"💳 钱包充值","recharge_amount_prompt":"请输入充值金额（例如 50）：","recharge_invalid_amount":"金额格式不正确，请重新输入。","recharge_no_channels":"当前金额没有可用的充值渠道。","recharge_choose_channel":"请选择支付渠道","recharge_session_expired":"充值会话已过期，请重新开始。","recharge_create_failed":"创建充值订单失败，请稍后重试。","recharge_created":"✅ 充值订单已创建","recharge_number":"充值单号","recharge_status":"状态","payment_link":"支付链接","wallet_address":"收款地址","chain_amount":"链上支付金额","open_payment":"打开支付页面","check_payment":"查询支付状态","recharge_check_failed":"暂时无法查询支付状态，请稍后重试。","recharge_check_result":"充值订单状态已刷新","wallet_title":"💰 我的钱包","total_recharged":"累计充值","orders_title":"📦 我的订单","orders_login_required":"请先重新发送 /start 完成商城账号登录。","no_orders":"暂时没有订单。","order_status":"状态","buy_button":"🛒 立即购买","quantity_title":"🛒 确认购买数量","quantity":"数量","continue_button":"继续","purchase_expired":"购买会话已过期，请重新打开商品。","purchase_preview":"📋 订单预览","choose_sku":"请选择商品规格：","change_sku":"更换规格","total_amount":"订单总额","pay_with_wallet":"💰 使用钱包余额支付","manual_form_not_supported":"该商品需要填写人工交付信息，当前 Bot 尚未支持此表单，请前往商城网页下单。","order_creation_in_progress":"订单正在创建，请稍候。","order_create_failed_check_orders":"暂时无法确认订单创建结果，请先查看「我的订单」，不要重复提交。","order_create_failed":"订单创建失败。","order_created":"✅ 订单已创建","order_number":"订单号","order_paid":"已完成付款","online_pay_amount":"在线支付金额","wallet_paid_amount":"钱包抵扣金额","payment_pending":"订单已创建，请完成后续支付。","order_no_payment_info":"暂时没有可查询的订单支付信息。","order_status_updated":"订单状态","delivery_content":"交付内容","checkout_unavailable":"订单流程已接入商城。","back_quantity":"‹ 修改数量"},
+		"zh-TW": {"greeting":"你好呀，{name}！","balance":"餘額","completed_orders":"已完成訂單","total_spent":"總消費","choose_action":"請選擇操作","products":"🛍 開始購物","orders":"📦 我的訂單","wallet":"💰 我的錢包","affiliate":"📣 推廣返利","giftcard":"🎁 禮品卡兌換","language":"🌐 切換語言","help_button":"❓ 幫助中心","help":"使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助","unknown":"暫不支援此操作，請使用下方選單。","coming_soon":"此功能正在開發中。","affiliate_title":"📣 推廣中心","affiliate_not_open":"你尚未開通推廣功能。點擊下方按鈕申請開通。","affiliate_open":"開通推廣","affiliate_open_failed":"開通推廣失敗，請確認商城已啟用推廣功能。","affiliate_code":"推廣碼","affiliate_clicks":"點擊數","affiliate_orders":"有效訂單","affiliate_conversion":"轉換率","affiliate_pending":"待確認佣金","affiliate_available":"可提現佣金","affiliate_withdrawn":"已提現佣金","affiliate_link":"推廣連結","giftcard_prompt":"🎁 請傳送禮品卡兌換碼：","giftcard_redeem_success":"✅ 禮品卡兌換成功！","giftcard_redeem_failed":"兌換失敗：卡碼無效、已使用、已停用或已過期，請檢查後重試。","giftcard_captcha_required":"商城要求驗證碼，請先在商城網頁完成禮品卡兌換。","giftcard_code":"卡碼","giftcard_amount":"入帳金額","cancel":"取消","recharge":"💳 錢包儲值","recharge_amount_prompt":"請輸入儲值金額（例如 50）：","recharge_invalid_amount":"金額格式不正確，請重新輸入。","recharge_no_channels":"目前金額沒有可用的儲值渠道。","recharge_choose_channel":"請選擇付款渠道","recharge_session_expired":"儲值工作階段已過期，請重新開始。","recharge_create_failed":"建立儲值訂單失敗，請稍後重試。","recharge_created":"✅ 儲值訂單已建立","recharge_number":"儲值單號","recharge_status":"狀態","payment_link":"付款連結","wallet_address":"收款地址","chain_amount":"鏈上付款金額","open_payment":"開啟付款頁面","check_payment":"查詢付款狀態","recharge_check_failed":"暫時無法查詢付款狀態，請稍後重試。","recharge_check_result":"儲值訂單狀態已更新","wallet_title":"💰 我的錢包","total_recharged":"累計儲值","orders_title":"📦 我的訂單","orders_login_required":"請先重新發送 /start 完成商城帳號登入。","no_orders":"暫時沒有訂單。","order_status":"狀態","buy_button":"🛒 立即購買","quantity_title":"🛒 確認購買數量","quantity":"數量","continue_button":"繼續","purchase_expired":"購買工作階段已過期，請重新開啟商品。","purchase_preview":"📋 訂單預覽","choose_sku":"請選擇商品規格：","change_sku":"更換規格","total_amount":"訂單總額","pay_with_wallet":"💰 使用錢包餘額付款","manual_form_not_supported":"此商品需要填寫人工交付資訊，目前 Bot 尚未支援此表單，請前往商城網頁下單。","order_creation_in_progress":"訂單正在建立，請稍候。","order_create_failed_check_orders":"暫時無法確認訂單建立結果，請先查看「我的訂單」，不要重複提交。","order_create_failed":"訂單建立失敗。","order_created":"✅ 訂單已建立","order_number":"訂單號","order_paid":"已完成付款","online_pay_amount":"線上付款金額","wallet_paid_amount":"錢包抵扣金額","payment_pending":"訂單已建立，請完成後續付款。","order_no_payment_info":"暫時沒有可查詢的訂單付款資訊。","order_status_updated":"訂單狀態","delivery_content":"交付內容","checkout_unavailable":"訂單流程已接入商城。","back_quantity":"‹ 修改數量"},
+		"en-US": {"greeting":"Hello, {name}!","mall_not_configured":"The store is not configured yet.","api_error":"Unable to reach the store. Please try again later.","no_categories":"No categories found.","no_products":"No products in this category.","select_category":"Choose a category:","product_list_title":"🛍 Products","price":"Price","stock":"Stock","in_stock":"In stock","sold_out":"Sold out","back_home":"🏠 Home","back_categories":"‹ Categories","back_products":"‹ Products","balance":"Balance","completed_orders":"Completed orders","total_spent":"Total spent","choose_action":"Please choose an action","products":"🛍 Shop","orders":"📦 My orders","wallet":"💰 My wallet","affiliate":"📣 Affiliate","giftcard":"🎁 Gift card","language":"🌐 Language","help_button":"❓ Help center","help":"Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help","unknown":"This action is not available yet. Please use the menu.","coming_soon":"This feature is under development.","affiliate_title":"📣 Affiliate center","affiliate_not_open":"You have not enabled affiliate yet. Tap below to apply.","affiliate_open":"Enable affiliate","affiliate_open_failed":"Could not enable affiliate. Check whether the store has enabled the program.","affiliate_code":"Referral code","affiliate_clicks":"Clicks","affiliate_orders":"Valid orders","affiliate_conversion":"Conversion rate","affiliate_pending":"Pending commission","affiliate_available":"Available commission","affiliate_withdrawn":"Withdrawn commission","affiliate_link":"Referral link","giftcard_prompt":"🎁 Send your gift card code:","giftcard_redeem_success":"✅ Gift card redeemed successfully!","giftcard_redeem_failed":"Redemption failed. The code may be invalid, used, disabled or expired.","giftcard_captcha_required":"The store requires a CAPTCHA. Please redeem the card on the storefront website.","giftcard_code":"Gift card","giftcard_amount":"Credited amount","cancel":"Cancel","recharge":"💳 Wallet recharge","recharge_amount_prompt":"Enter a recharge amount (for example, 50):","recharge_invalid_amount":"Invalid amount. Please enter a valid number.","recharge_no_channels":"No recharge channels are available for this amount.","recharge_choose_channel":"Choose a payment channel","recharge_session_expired":"Recharge session expired. Please start again.","recharge_create_failed":"Could not create the recharge order. Please try again.","recharge_created":"✅ Recharge order created","recharge_number":"Recharge number","recharge_status":"Status","payment_link":"Payment link","wallet_address":"Wallet address","chain_amount":"On-chain amount","open_payment":"Open payment page","check_payment":"Check payment status","recharge_check_failed":"Could not refresh payment status. Try again later.","recharge_check_result":"Recharge status refreshed","wallet_title":"💰 My wallet","total_recharged":"Total recharged","orders_title":"📦 My orders","orders_login_required":"Please send /start again to sign in to the store.","no_orders":"You have no orders yet.","order_status":"Status","buy_button":"🛒 Buy now","quantity_title":"🛒 Select quantity","quantity":"Quantity","continue_button":"Continue","purchase_expired":"This purchase session expired. Please reopen the product.","purchase_preview":"📋 Order preview","choose_sku":"Choose a product option:","change_sku":"Change option","total_amount":"Total","pay_with_wallet":"💰 Pay with wallet balance","manual_form_not_supported":"This product requires manual fulfillment form data. Please place this order on the storefront for now.","order_creation_in_progress":"Your order is being created. Please wait.","order_create_failed_check_orders":"The result is uncertain. Check My Orders before trying again to avoid a duplicate order.","order_create_failed":"Order creation failed.","order_created":"✅ Order created","order_number":"Order number","order_paid":"Payment completed","online_pay_amount":"Online payment","wallet_paid_amount":"Wallet applied","payment_pending":"Order created. Complete the remaining payment.","order_no_payment_info":"No order payment information is available yet.","order_status_updated":"Order status","delivery_content":"Delivery content","checkout_unavailable":"Checkout is connected to the store."},"back_quantity":"‹ Change quantity"},
 	}
 	if messages, ok := dict[lang]; ok { if value, ok := messages[key]; ok { return value } }
 	return dict["zh-CN"][key]
