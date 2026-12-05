@@ -143,7 +143,7 @@ func main() {
 		category_id INTEGER NOT NULL DEFAULT 0,
 		quantity INTEGER NOT NULL DEFAULT 1,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	`); err != nil {
+	)`); err != nil {
 		log.Fatal(err)
 	}
 
