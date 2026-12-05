@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -42,6 +43,7 @@ type Message struct {
 type User struct {
 	ID        int64  `json:"id"`
 	FirstName string `json:"first_name"`
+	LastName string `json:"last_name"`
 	Username  string `json:"username"`
 }
 
@@ -102,6 +104,7 @@ func main() {
 		telegram_id INTEGER PRIMARY KEY,
 		username TEXT NOT NULL DEFAULT '',
 		first_name TEXT NOT NULL DEFAULT '',
+		mall_token TEXT NOT NULL DEFAULT '',
 		language TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -200,6 +203,34 @@ func (b *Bot) upsertUser(user User) error {
 		username=excluded.username, first_name=excluded.first_name,
 		updated_at=CURRENT_TIMESTAMP`, user.ID, user.Username, user.FirstName)
 	return err
+}
+
+func (b *Bot) saveMallToken(id int64, token string) error {
+	_, err := b.db.Exec("UPDATE users SET mall_token=?, updated_at=CURRENT_TIMESTAMP WHERE telegram_id=?", token, id)
+	return err
+}
+
+func (b *Bot) getMallToken(id int64) string {
+	var token string
+	_ = b.db.QueryRow("SELECT mall_token FROM users WHERE telegram_id=?", id).Scan(&token)
+	return token
+}
+
+func (b *Bot) syncMallUser(ctx context.Context, user User) (MallUserProfile, int, bool) {
+	if b.mall == nil { return MallUserProfile{}, 0, false }
+	token := b.getMallToken(user.ID)
+	if token == "" {
+		login, err := b.mall.TelegramLogin(ctx, b.token, user)
+		if err != nil { log.Printf("Dujiao-Next Telegram login: %v", err); return MallUserProfile{}, 0, false }
+		token = login.Token
+		if token == "" { return MallUserProfile{}, 0, false }
+		if err := b.saveMallToken(user.ID, token); err != nil { log.Printf("save mall token: %v", err); return MallUserProfile{}, 0, false }
+	}
+	profile, err := b.mall.Me(ctx, token)
+	if err != nil { log.Printf("Dujiao-Next user profile: %v", err); return MallUserProfile{}, 0, false }
+	_, page, err := b.mall.Orders(ctx, token, "completed")
+	if err != nil { log.Printf("Dujiao-Next completed orders: %v", err); return profile, 0, true }
+	return profile, page.Total, true
 }
 
 func (b *Bot) getLanguage(id int64) string {
@@ -329,6 +360,11 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 	if name == "" { name = user.Username }
 	if name == "" { name = "用户" }
 	stats := b.getUserStats(user.ID)
+	profile, completedOrders, synced := b.syncMallUser(ctx, user)
+	if synced {
+		if amount, err := strconv.ParseFloat(profile.TotalSpent, 64); err == nil { stats.TotalSpent = amount }
+		stats.CompletedOrders = completedOrders
+	}
 	currency := envOr("CURRENCY_SYMBOL", "¥")
 	shopName := envOr("SHOP_NAME", "✨ Demo机器人")
 	if b.mall != nil {
