@@ -927,6 +927,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 	if result.PaymentID>0{rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"check_payment"),CallbackData:fmt.Sprintf("purchase:check:%d",sessionID)}})}
 	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"orders"),CallbackData:"menu:orders"}})
 	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows})
+	if result.OrderPaid { b.checkProductOrder(ctx,chatID,lang,userID,sessionID) }
 }
 func (b *Bot) checkProductOrder(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
 	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
