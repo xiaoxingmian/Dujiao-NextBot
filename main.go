@@ -108,7 +108,9 @@ func main() {
 		language TEXT NOT NULL DEFAULT '',
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	)`); err != nil {
+	)
+	// Upgrade databases created by earlier bot versions.
+	_, _ = db.Exec("ALTER TABLE users ADD COLUMN mall_token TEXT NOT NULL DEFAULT ''")`); err != nil {
 		log.Fatal(err)
 	}
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS user_stats (
