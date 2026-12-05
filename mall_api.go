@@ -112,6 +112,16 @@ type MallCreateAndPayResult struct {
 	OnlinePayAmount string `json:"online_pay_amount"`
 	WalletPaidAmount string `json:"wallet_paid_amount"`
 }
+type MallPaymentLaunch struct {
+	PaymentID uint `json:"payment_id"`
+	ProviderType string `json:"provider_type"`
+	ChannelType string `json:"channel_type"`
+	InteractionMode string `json:"interaction_mode"`
+	PayURL string `json:"pay_url"`
+	QRCode string `json:"qr_code"`
+	ExpiresAt string `json:"expires_at"`
+}
+
 type MallOrderDetail struct {
 	OrderNo string `json:"order_no"`
 	Status string `json:"status"`
@@ -329,6 +339,13 @@ func (c *MallClient) CreateOrderAndPay(ctx context.Context, token string, items 
 	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
 	return response.Data, err
 }
+func (c *MallClient) CreatePayment(ctx context.Context, token, orderNo string, channelID uint) (MallPaymentLaunch, error) {
+	var response APIEnvelope[MallPaymentLaunch]
+	err := c.post(ctx, "/payments", token, map[string]any{"order_no": orderNo, "channel_id": channelID}, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+
 func (c *MallClient) CaptureOrderPayment(ctx context.Context, token string, paymentID uint) error {
 	var response APIEnvelope[map[string]any]
 	err := c.post(ctx, fmt.Sprintf("/payments/%d/capture", paymentID), token, map[string]any{}, &response)
