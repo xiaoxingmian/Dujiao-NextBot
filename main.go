@@ -920,7 +920,7 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	if product.IsSoldOut{b.sendText(ctx,chatID,localized(lang,"sold_out"));return}
 	if len(product.SKUs)>0{sku,ok:=selectedSKU(product,session.SKUID);if !ok||!sku.IsActive||sku.IsSoldOut{b.sendSKUChoices(ctx,chatID,lang,userID,sessionID,product);return}}
-	if product.FulfillmentType=="manual" && len(product.ManualFormSchema)>0 && session.ManualFormActive==0 {
+	if product.FulfillmentType=="manual" && len(product.ManualFormSchema)>0 && (strings.TrimSpace(session.ManualFormJSON)=="" || strings.TrimSpace(session.ManualFormJSON)=="{}") {
 		b.beginManualForm(ctx, chatID, lang, userID, sessionID, product)
 		return
 	}
