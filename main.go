@@ -899,7 +899,14 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 	preview,err:=b.mall.PreviewOrder(ctx,b.getMallToken(userID),items);if err!=nil{log.Printf("preview order: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	channels,err:=b.mall.OrderPaymentChannels(ctx,b.getMallToken(userID),preview.TotalAmount,items);if err!=nil{log.Printf("order payment channels: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	message:=fmt.Sprintf("%s\n\n%s\n%s: %s %s\n%s: %d",localized(lang,"purchase_preview"),localizedValue(product.Title,lang),localized(lang,"total_amount"),preview.TotalAmount,preview.Currency,localized(lang,"quantity"),session.Quantity)
-	rows:=[][]InlineKeyboardButton{{{Text:localized(lang,"pay_with_wallet"),CallbackData:fmt.Sprintf("purchase:wallet:%d",sessionID)}}}
+	rows:=[][]InlineKeyboardButton{}
+	if balance, walletErr := b.mall.Wallet(ctx, b.getMallToken(userID)); walletErr == nil {
+		balanceValue, balanceErr := strconv.ParseFloat(balance.Balance, 64)
+		totalValue, totalErr := strconv.ParseFloat(preview.TotalAmount, 64)
+		if balanceErr == nil && totalErr == nil && balanceValue >= totalValue {
+			rows = append(rows, []InlineKeyboardButton{{{Text:localized(lang,"pay_with_wallet"),CallbackData:fmt.Sprintf("purchase:wallet:%d",sessionID)}}})
+		}
+	}
 	for _,ch:=range channels{if ch.ID==0{continue};name:=strings.TrimSpace(ch.Name);if name==""{name=ch.ProviderType+"/"+ch.ChannelType};rows=append(rows,[]InlineKeyboardButton{{Text:name,CallbackData:fmt.Sprintf("purchase:channel:%d:%d",sessionID,ch.ID)}})}
 	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"back_quantity"),CallbackData:fmt.Sprintf("buy:%d",session.ID)}})
 	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows})
@@ -909,7 +916,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 	if session.OrderCreated!=0{b.checkProductOrder(ctx,chatID,lang,userID,sessionID);return}
 	res,err:=b.db.Exec("UPDATE purchase_sessions SET order_created=1 WHERE id=? AND telegram_id=? AND order_created=0",sessionID,userID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	changed,_:=res.RowsAffected();if changed==0{b.sendText(ctx,chatID,localized(lang,"order_creation_in_progress"));return}
-	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	if product.FulfillmentType=="manual"&&len(product.ManualFormSchema)>0{_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID);b.sendText(ctx,chatID,localized(lang,"manual_form_not_supported"));return}
 	result,err:=b.mall.CreateOrderAndPay(ctx,b.getMallToken(userID),b.purchaseItems(session,product),channelID,true)
 	if err!=nil{log.Printf("create product order: %v",err);b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"));return}
@@ -924,7 +931,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 	if result.WalletAddress!=""{message+="\n"+localized(lang,"wallet_address")+": "+result.WalletAddress}
 	rows:=[][]InlineKeyboardButton{}
 	if result.PayURL!=""{rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"open_payment"),URL:result.PayURL}})}
-	if result.PaymentID>0{rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"check_payment"),CallbackData:fmt.Sprintf("purchase:check:%d",sessionID)}})}
+	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"check_payment"),CallbackData:fmt.Sprintf("purchase:check:%d",sessionID)}})
 	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"orders"),CallbackData:"menu:orders"}})
 	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows})
 	if result.OrderPaid { b.checkProductOrder(ctx,chatID,lang,userID,sessionID) }
