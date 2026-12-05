@@ -345,6 +345,13 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	case q.Data == "menu:help":
 		b.answerCallback(ctx, q.ID, "")
 		b.sendText(ctx, chatID, localized(lang, "help"))
+	case q.Data == "menu:orders":
+		b.answerCallback(ctx, q.ID, "")
+		b.sendOrders(ctx, chatID, lang, q.From.ID, 1)
+	case strings.HasPrefix(q.Data, "orders:page:"):
+		b.answerCallback(ctx, q.ID, "")
+		page, err := strconv.Atoi(strings.TrimPrefix(q.Data, "orders:page:"))
+		if err == nil && page > 0 { b.sendOrders(ctx, chatID, lang, q.From.ID, page) }
 	case q.Data == "menu:products" || q.Data == "products:categories":
 		b.answerCallback(ctx, q.ID, "")
 		b.sendCategories(ctx, chatID, lang)
@@ -389,6 +396,40 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		b.answerCallback(ctx, q.ID, "")
 		b.sendText(ctx, chatID, localized(lang, "coming_soon"))
 	}
+}
+
+func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID int64, page int) {
+	if b.mall == nil {
+		b.sendText(ctx, chatID, localized(lang, "mall_not_configured"))
+		return
+	}
+	token := b.getMallToken(userID)
+	if token == "" {
+		b.sendText(ctx, chatID, localized(lang, "orders_login_required"))
+		return
+	}
+	orders, pagination, err := b.mall.OrdersPage(ctx, token, "", page, 5)
+	if err != nil {
+		log.Printf("load orders: %v", err)
+		b.sendText(ctx, chatID, localized(lang, "api_error"))
+		return
+	}
+	if len(orders) == 0 {
+		b.sendText(ctx, chatID, localized(lang, "no_orders"))
+		return
+	}
+	var message strings.Builder
+	message.WriteString(localized(lang, "orders_title"))
+	rows := make([][]InlineKeyboardButton, 0, len(orders)+2)
+	for _, order := range orders {
+		fmt.Fprintf(&message, "\\n\\n#%s\\n%s: %s\\n%s: %s", order.OrderNo, localized(lang, "order_status"), order.Status, localized(lang, "price"), order.TotalAmount)
+	}
+	nav := []InlineKeyboardButton{}
+	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "‹", CallbackData: fmt.Sprintf("orders:page:%d", page-1)}) }
+	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("orders:page:%d", page+1)}) }
+	if len(nav) > 0 { rows = append(rows, nav) }
+	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
+	_ = b.send(ctx, chatID, message.String(), ReplyMarkup{InlineKeyboard: rows})
 }
 
 func (b *Bot) sendCategories(ctx context.Context, chatID int64, lang string) {
@@ -634,9 +675,9 @@ func (b *Bot) answerCallback(ctx context.Context, id, text string) {
 
 func localized(lang, key string) string {
 	dict := map[string]map[string]string{
-		"zh-CN": {"greeting":"你好呀，{name}！","mall_not_configured":"商城尚未配置，请稍后再试。","api_error":"暂时无法连接商城，请稍后重试。","no_categories":"暂无商品分类。","no_products":"该分类暂无商品。","select_category":"请选择商品分类：","product_list_title":"🛍 商品列表","price":"价格","stock":"库存","in_stock":"有库存","sold_out":"已售罄","back_home":"🏠 返回首页","back_categories":"‹ 分类","back_products":"‹ 商品列表","balance":"余额","completed_orders":"已完成订单","total_spent":"总消费","choose_action":"请选择操作","products":"🛍 开始购物","orders":"📦 我的订单","wallet":"💰 我的钱包","affiliate":"📣 推广返利","giftcard":"🎁 礼品卡兑换","language":"🌐 切换语言","help_button":"❓ 帮助中心","help":"使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助","unknown":"暂不支持此操作，请使用下方菜单。","coming_soon":"该功能正在开发中。","buy_button":"🛒 立即购买","quantity_title":"🛒 确认购买数量","quantity":"数量","continue_button":"继续","purchase_expired":"购买会话已过期，请重新打开商品。","purchase_preview":"📋 订单预览","checkout_unavailable":"订单创建与支付尚未接入官方 Channel API，请稍后再试。","back_quantity":"‹ 修改数量"},
-		"zh-TW": {"greeting":"你好呀，{name}！","balance":"餘額","completed_orders":"已完成訂單","total_spent":"總消費","choose_action":"請選擇操作","products":"🛍 開始購物","orders":"📦 我的訂單","wallet":"💰 我的錢包","affiliate":"📣 推廣返利","giftcard":"🎁 禮品卡兌換","language":"🌐 切換語言","help_button":"❓ 幫助中心","help":"使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助","unknown":"暫不支援此操作，請使用下方選單。","coming_soon":"此功能正在開發中。","buy_button":"🛒 立即購買","quantity_title":"🛒 確認購買數量","quantity":"數量","continue_button":"繼續","purchase_expired":"購買工作階段已過期，請重新開啟商品。","purchase_preview":"📋 訂單預覽","checkout_unavailable":"訂單建立與付款尚未接入官方 Channel API，請稍後再試。","back_quantity":"‹ 修改數量"},
-		"en-US": {"greeting":"Hello, {name}!","mall_not_configured":"The store is not configured yet.","api_error":"Unable to reach the store. Please try again later.","no_categories":"No categories found.","no_products":"No products in this category.","select_category":"Choose a category:","product_list_title":"🛍 Products","price":"Price","stock":"Stock","in_stock":"In stock","sold_out":"Sold out","back_home":"🏠 Home","back_categories":"‹ Categories","back_products":"‹ Products","balance":"Balance","completed_orders":"Completed orders","total_spent":"Total spent","choose_action":"Please choose an action","products":"🛍 Shop","orders":"📦 My orders","wallet":"💰 My wallet","affiliate":"📣 Affiliate","giftcard":"🎁 Gift card","language":"🌐 Language","help_button":"❓ Help center","help":"Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help","unknown":"This action is not available yet. Please use the menu.","coming_soon":"This feature is under development.","buy_button":"🛒 Buy now","quantity_title":"🛒 Select quantity","quantity":"Quantity","continue_button":"Continue","purchase_expired":"This purchase session expired. Please reopen the product.","purchase_preview":"📋 Order preview","checkout_unavailable":"Order creation and payment are not connected to the official Channel API yet.","back_quantity":"‹ Change quantity"},
+		"zh-CN": {"greeting":"你好呀，{name}！","mall_not_configured":"商城尚未配置，请稍后再试。","api_error":"暂时无法连接商城，请稍后重试。","no_categories":"暂无商品分类。","no_products":"该分类暂无商品。","select_category":"请选择商品分类：","product_list_title":"🛍 商品列表","price":"价格","stock":"库存","in_stock":"有库存","sold_out":"已售罄","back_home":"🏠 返回首页","back_categories":"‹ 分类","back_products":"‹ 商品列表","balance":"余额","completed_orders":"已完成订单","total_spent":"总消费","choose_action":"请选择操作","products":"🛍 开始购物","orders":"📦 我的订单","wallet":"💰 我的钱包","affiliate":"📣 推广返利","giftcard":"🎁 礼品卡兑换","language":"🌐 切换语言","help_button":"❓ 帮助中心","help":"使用下方菜单浏览商城。\n/start 返回首页\n/language 切换语言\n/help 查看帮助","unknown":"暂不支持此操作，请使用下方菜单。","coming_soon":"该功能正在开发中。","orders_title":"📦 我的订单","orders_login_required":"请先重新发送 /start 完成商城账号登录。","no_orders":"暂时没有订单。","order_status":"状态","buy_button":"🛒 立即购买","quantity_title":"🛒 确认购买数量","quantity":"数量","continue_button":"继续","purchase_expired":"购买会话已过期，请重新打开商品。","purchase_preview":"📋 订单预览","checkout_unavailable":"订单创建与支付尚未接入官方 Channel API，请稍后再试。","back_quantity":"‹ 修改数量"},
+		"zh-TW": {"greeting":"你好呀，{name}！","balance":"餘額","completed_orders":"已完成訂單","total_spent":"總消費","choose_action":"請選擇操作","products":"🛍 開始購物","orders":"📦 我的訂單","wallet":"💰 我的錢包","affiliate":"📣 推廣返利","giftcard":"🎁 禮品卡兌換","language":"🌐 切換語言","help_button":"❓ 幫助中心","help":"使用下方選單瀏覽商城。\n/start 返回首頁\n/language 切換語言\n/help 查看幫助","unknown":"暫不支援此操作，請使用下方選單。","coming_soon":"此功能正在開發中。","orders_title":"📦 我的訂單","orders_login_required":"請先重新發送 /start 完成商城帳號登入。","no_orders":"暫時沒有訂單。","order_status":"狀態","buy_button":"🛒 立即購買","quantity_title":"🛒 確認購買數量","quantity":"數量","continue_button":"繼續","purchase_expired":"購買工作階段已過期，請重新開啟商品。","purchase_preview":"📋 訂單預覽","checkout_unavailable":"訂單建立與付款尚未接入官方 Channel API，請稍後再試。","back_quantity":"‹ 修改數量"},
+		"en-US": {"greeting":"Hello, {name}!","mall_not_configured":"The store is not configured yet.","api_error":"Unable to reach the store. Please try again later.","no_categories":"No categories found.","no_products":"No products in this category.","select_category":"Choose a category:","product_list_title":"🛍 Products","price":"Price","stock":"Stock","in_stock":"In stock","sold_out":"Sold out","back_home":"🏠 Home","back_categories":"‹ Categories","back_products":"‹ Products","balance":"Balance","completed_orders":"Completed orders","total_spent":"Total spent","choose_action":"Please choose an action","products":"🛍 Shop","orders":"📦 My orders","wallet":"💰 My wallet","affiliate":"📣 Affiliate","giftcard":"🎁 Gift card","language":"🌐 Language","help_button":"❓ Help center","help":"Use the menu below to browse the store.\n/start Home\n/language Change language\n/help Help","unknown":"This action is not available yet. Please use the menu.","coming_soon":"This feature is under development.","orders_title":"📦 My orders","orders_login_required":"Please send /start again to sign in to the store.","no_orders":"You have no orders yet.","order_status":"Status","buy_button":"🛒 Buy now","quantity_title":"🛒 Select quantity","quantity":"Quantity","continue_button":"Continue","purchase_expired":"This purchase session expired. Please reopen the product.","purchase_preview":"📋 Order preview","checkout_unavailable":"Order creation and payment are not connected to the official Channel API yet.","back_quantity":"‹ Change quantity"},
 	}
 	if messages, ok := dict[lang]; ok { if value, ok := messages[key]; ok { return value } }
 	return dict["zh-CN"][key]
