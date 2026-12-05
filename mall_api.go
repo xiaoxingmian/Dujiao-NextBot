@@ -2,6 +2,11 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"sort"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -32,6 +37,27 @@ type Pagination struct {
 	PageSize  int `json:"page_size"`
 	Total     int `json:"total"`
 	TotalPage int `json:"total_page"`
+}
+
+type MallUserProfile struct {
+	ID int64 `json:"id"`
+	Email string `json:"email"`
+	Nickname string `json:"nickname"`
+	Locale string `json:"locale"`
+	TotalSpent string `json:"total_spent"`
+	TotalRecharged string `json:"total_recharged"`
+}
+
+type MallLoginResult struct {
+	User MallUserProfile `json:"user"`
+	Token string `json:"token"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+type MallOrder struct {
+	OrderNo string `json:"order_no"`
+	Status string `json:"status"`
+	TotalAmount string `json:"total_amount"`
 }
 
 type MallSiteConfig struct {
@@ -84,7 +110,7 @@ func NewMallClient(baseURL string) (*MallClient, error) {
 	return &MallClient{baseURL: baseURL, http: &http.Client{Timeout: 15 * time.Second}}, nil
 }
 
-func (c *MallClient) get(ctx context.Context, endpoint string, query url.Values, out any) error {
+func (c *MallClient) request(ctx context.Context, method, endpoint string, query url.Values, token string, payload any, out any) error {
 	if c == nil {
 		return fmt.Errorf("mall API is not configured")
 	}
@@ -93,11 +119,19 @@ func (c *MallClient) get(ctx context.Context, endpoint string, query url.Values,
 		return err
 	}
 	u.RawQuery = query.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	var requestBody io.Reader
+	if payload != nil {
+		encoded, marshalErr := json.Marshal(payload)
+		if marshalErr != nil { return marshalErr }
+		requestBody = strings.NewReader(string(encoded))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), requestBody)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	if payload != nil { req.Header.Set("Content-Type", "application/json") }
+	if token != "" { req.Header.Set("Authorization", "Bearer "+token) }
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return fmt.Errorf("request Dujiao-Next API: %w", err)
@@ -110,6 +144,56 @@ func (c *MallClient) get(ctx context.Context, endpoint string, query url.Values,
 		return fmt.Errorf("decode Dujiao-Next API response: %w", err)
 	}
 	return nil
+}
+
+func (c *MallClient) get(ctx context.Context, endpoint string, query url.Values, out any) error {
+	return c.request(ctx, http.MethodGet, endpoint, query, "", nil, out)
+}
+
+func (c *MallClient) post(ctx context.Context, endpoint, token string, payload any, out any) error {
+	return c.request(ctx, http.MethodPost, endpoint, nil, token, payload, out)
+}
+
+func (c *MallClient) TelegramLogin(ctx context.Context, botToken string, user User) (MallLoginResult, error) {
+	authDate := time.Now().Unix()
+	fields := map[string]string{"auth_date": strconv.FormatInt(authDate, 10), "id": strconv.FormatInt(user.ID, 10)}
+	if user.FirstName != "" { fields["first_name"] = user.FirstName }
+	if user.LastName != "" { fields["last_name"] = user.LastName }
+	if user.Username != "" { fields["username"] = user.Username }
+	keys := make([]string, 0, len(fields))
+	for key := range fields { keys = append(keys, key) }
+	sort.Strings(keys)
+	lines := make([]string, 0, len(keys))
+	for _, key := range keys { lines = append(lines, key+"="+fields[key]) }
+	secret := sha256.Sum256([]byte(botToken))
+	mac := hmac.New(sha256.New, secret[:])
+	_, _ = mac.Write([]byte(strings.Join(lines, "\n")))
+	payload := map[string]any{"id": user.ID, "auth_date": authDate, "hash": hex.EncodeToString(mac.Sum(nil))}
+	if user.FirstName != "" { payload["first_name"] = user.FirstName }
+	if user.LastName != "" { payload["last_name"] = user.LastName }
+	if user.Username != "" { payload["username"] = user.Username }
+	var response APIEnvelope[MallLoginResult]
+	err := c.post(ctx, "/auth/telegram/login", "", payload, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+
+func (c *MallClient) Me(ctx context.Context, token string) (MallUserProfile, error) {
+	var response APIEnvelope[MallUserProfile]
+	err := c.request(ctx, http.MethodGet, "/me", nil, token, nil, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+
+func (c *MallClient) Orders(ctx context.Context, token, status string) ([]MallOrder, Pagination, error) {
+	query := url.Values{"page": {"1"}, "page_size": {"1"}}
+	if status != "" { query.Set("status", status) }
+	var response APIEnvelope[[]MallOrder]
+	err := c.request(ctx, http.MethodGet, "/orders", query, token, nil, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	page := Pagination{}
+	if response.Pagination != nil { page = *response.Pagination }
+	return response.Data, page, err
 }
 
 func (c *MallClient) SiteConfig(ctx context.Context) (MallSiteConfig, error) {
