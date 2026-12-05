@@ -19,6 +19,6 @@ jobs:
           go-version: '1.23'
           cache: true
       - run: go mod tidy
-      - run: gofmt -w .
+      - run: gofmt -w main.go
       - run: go test ./...
       - run: go build ./...
