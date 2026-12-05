@@ -69,6 +69,7 @@ type Bot struct {
 	token string
 	db    *sql.DB
 	http  *http.Client
+	mall  *MallClient
 }
 
 var languageNames = map[string]string{
@@ -116,7 +117,14 @@ func main() {
 		log.Fatal(err)
 	}
 
-	bot := &Bot{token: token, db: db, http: &http.Client{Timeout: 40 * time.Second}}
+	var mall *MallClient
+	if baseURL := strings.TrimSpace(os.Getenv("MALL_BASE_URL")); baseURL != "" {
+		mall, err = NewMallClient(baseURL)
+		if err != nil {
+			log.Fatalf("configure Dujiao-Next API: %v", err)
+		}
+	}
+	bot := &Bot{token: token, db: db, http: &http.Client{Timeout: 40 * time.Second}, mall: mall}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log.Println("Dujiao-Next Telegram Bot starting (long polling)")
@@ -322,8 +330,30 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 	if name == "" { name = "用户" }
 	stats := b.getUserStats(user.ID)
 	currency := envOr("CURRENCY_SYMBOL", "¥")
+	shopName := envOr("SHOP_NAME", "✨ Demo机器人")
+	if b.mall != nil {
+		if site, err := b.mall.SiteConfig(ctx); err == nil {
+			if strings.TrimSpace(os.Getenv("SHOP_NAME")) == "" && site.SiteName != "" {
+				shopName = "✨ " + site.SiteName
+			}
+			if strings.TrimSpace(os.Getenv("CURRENCY_SYMBOL")) == "" {
+				switch strings.ToUpper(site.Currency) {
+				case "USD":
+					currency = "$"
+				case "TWD":
+					currency = "NT$"
+				case "CNY":
+					currency = "¥"
+				case "EUR":
+					currency = "€"
+				}
+			}
+		} else {
+			log.Printf("load Dujiao-Next site config: %v", err)
+		}
+	}
 	text := fmt.Sprintf("%s\n\n%s\n\n👋 %s\n\n👤 ID: %d\n💰 %s: %s%.2f\n📦 %s: %d\n💳 %s: %s%.2f\n\n👇 %s",
-		envOr("SHOP_NAME", "✨ Demo机器人"), envOr("SHOP_DESCRIPTION", "Dujiao-Next 商城机器人"),
+		shopName, envOr("SHOP_DESCRIPTION", "Dujiao-Next 商城机器人"),
 		localized(lang, "greeting"), user.ID, localized(lang, "balance"), currency, stats.WalletBalance,
 		localized(lang, "completed_orders"), stats.CompletedOrders, localized(lang, "total_spent"), currency, stats.TotalSpent,
 		localized(lang, "choose_action"))
