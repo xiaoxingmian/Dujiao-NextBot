@@ -855,7 +855,6 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 		markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
 			{{Text: pageText(lang, "affiliate_open"), CallbackData: "affiliate:open"}},
 			{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}},
-			{{Text: pageText(lang, "switch_language"), CallbackData: "menu:language"}},
 		}}
 		_ = b.send(ctx, chatID, message, markup)
 		return
@@ -872,7 +871,6 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 		{{Text: pageText(lang, "affiliate_share"), CallbackData: "affiliate:share"}},
 		{{Text: pageText(lang, "affiliate_withdraw"), CallbackData: "affiliate:withdraw"}},
 		{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}},
-		{{Text: pageText(lang, "switch_language"), CallbackData: "menu:language"}},
 	}
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
 }
@@ -987,7 +985,6 @@ func (b *Bot) sendWallet(ctx context.Context, chatID int64, lang string, user Us
 		{{Text: pageText(lang, "wallet_recharge"), CallbackData: "menu:recharge"}},
 		{{Text: pageText(lang, "wallet_transactions"), CallbackData: "wallet:transactions"}},
 		{{Text: "≪返回主菜单", CallbackData: "menu:home"}},
-		{{Text: "🌐切换语言", CallbackData: "menu:language"}},
 	}}
 	_ = b.send(ctx, chatID, message, markup)
 }
@@ -1265,7 +1262,6 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("orders:page:%s:%d", ordersStatusKey(status), page+1)}) }
 	if len(nav) > 0 { rows = append(rows, nav) }
 	rows = append(rows, []InlineKeyboardButton{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}})
-	rows = append(rows, []InlineKeyboardButton{{Text: pageText(lang, "switch_language"), CallbackData: "menu:language"}})
 	payload := map[string]any{"chat_id": chatID, "text": message.String(), "parse_mode": "HTML"}
 	if len(rows) > 0 { payload["reply_markup"] = ReplyMarkup{InlineKeyboard: rows} }
 	if err := b.api(ctx, "sendMessage", payload, nil); err != nil { log.Printf("send orders: %v", err) }
