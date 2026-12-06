@@ -304,7 +304,7 @@ func (b *Bot) processPaymentReminders(ctx context.Context) {
 	rows, err := b.db.Query(`SELECT id,telegram_id,payment_chat_id,order_no,payment_id,payment_expires_at,payment_reminder_stage,payment_last_status,manual_delivery,delivery_notified
 		FROM purchase_sessions
 		WHERE order_no<>'' AND payment_chat_id<>0 AND payment_last_status<>'canceled'
-		AND (payment_last_status NOT IN ('completed','canceled') OR (manual_delivery=1 AND delivery_notified=0))
+		AND ((manual_delivery=0 AND payment_last_status NOT IN ('completed','canceled')) OR (manual_delivery=1 AND delivery_notified=0))
 		AND (payment_next_check_at=0 OR payment_next_check_at<=?)
 		ORDER BY payment_next_check_at ASC,id ASC LIMIT ?`, now.Unix(), paymentCheckBatchSize)
 	if err != nil { log.Printf("load payment reminders: %v", err); return }
