@@ -795,12 +795,29 @@ func (b *Bot) sendOrderDetail(ctx context.Context, chatID int64, lang string, us
 		b.sendText(ctx, chatID, localized(lang, "orders_login_required"))
 		return
 	}
-	order, err := b.mall.OrderDetail(ctx, token, orderNo)
-	if err != nil {
-		log.Printf("load order detail: %v", err)
+
+	// If this order was created in the bot, capture its latest payment before
+	// displaying the detail so the status is refreshed when the user opens it.
+	var sessionID int64
+	var paymentID int64
+	err := b.db.QueryRow("SELECT id, payment_id FROM purchase_sessions WHERE telegram_id=? AND order_no=? ORDER BY id DESC LIMIT 1", userID, orderNo).Scan(&sessionID, &paymentID)
+	order, errOrder := b.mall.OrderDetail(ctx, token, orderNo)
+	if errOrder != nil {
+		log.Printf("load order detail: %v", errOrder)
 		b.sendText(ctx, chatID, localized(lang, "api_error"))
 		return
 	}
+	if err == nil && paymentID > 0 && order.Status == "pending_payment" {
+		if captureErr := b.mall.CaptureOrderPayment(ctx, token, uint(paymentID)); captureErr != nil {
+			log.Printf("refresh order payment %s: %v", orderNo, captureErr)
+		}
+		if refreshed, refreshErr := b.mall.OrderDetail(ctx, token, orderNo); refreshErr == nil {
+			order = refreshed
+		} else {
+			log.Printf("refresh order detail %s: %v", orderNo, refreshErr)
+		}
+	}
+
 	message := fmt.Sprintf("%s\n\n%s: %s\n%s: %s\n%s: %s %s",
 		localized(lang, "order_details"), localized(lang, "order_number"), order.OrderNo,
 		localized(lang, "order_status"), order.Status, localized(lang, "total_amount"), order.TotalAmount, order.Currency)
@@ -813,8 +830,6 @@ func (b *Bot) sendOrderDetail(ctx context.Context, chatID int64, lang string, us
 		}
 	}
 	rows := [][]InlineKeyboardButton{}
-	var sessionID int64
-	err = b.db.QueryRow("SELECT id FROM purchase_sessions WHERE telegram_id=? AND order_no=? ORDER BY id DESC LIMIT 1", userID, order.OrderNo).Scan(&sessionID)
 	if err == nil && sessionID > 0 && order.Status == "pending_payment" {
 		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "check_payment"), CallbackData: fmt.Sprintf("purchase:check:%d", sessionID)}})
 		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "retry_payment"), CallbackData: fmt.Sprintf("purchase:retry:%d", sessionID)}})
