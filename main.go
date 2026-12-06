@@ -1010,8 +1010,8 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, ca
 		stock := product.ManualStockAvailable + product.AutoStockAvailable
 		if product.IsSoldOut { stock = 0 }
 		label := title
-		if price != "" { label += " - " + envOr("CURRENCY_SYMBOL", "￥") + price + localized(lang, "price_from") }
-		label += fmt.Sprintf(" - %s:%d", localized(lang, "stock"), stock)
+		if price != "" { label += "\n" + envOr("CURRENCY_SYMBOL", "￥") + price + localized(lang, "price_from") }
+		label += fmt.Sprintf(" · %s:%d", localized(lang, "stock"), stock)
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: "products:item:" + product.Slug}})
 	}
 	nav := []InlineKeyboardButton{}
