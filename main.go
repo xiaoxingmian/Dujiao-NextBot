@@ -80,6 +80,7 @@ type ReplyMarkup struct {
 
 type Bot struct {
 	token string
+	username string
 	db    *sql.DB
 	http  *http.Client
 	mall  *MallClient
@@ -123,6 +124,8 @@ func main() {
 	)`); err != nil {
 		log.Fatal(err)
 	}
+	if _, err := db.Exec("ALTER TABLE users ADD COLUMN affiliate_code TEXT NOT NULL DEFAULT ''"); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") { log.Printf("users affiliate_code migration: %v", err) }
+
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS user_stats (
 		telegram_id INTEGER PRIMARY KEY,
 		wallet_balance REAL NOT NULL DEFAULT 0,
@@ -201,6 +204,9 @@ func main() {
 	bot := &Bot{token: token, db: db, http: &http.Client{Timeout: 40 * time.Second}, mall: mall, channel: channel}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var botInfo TelegramResponse[User]
+	if err := bot.api(ctx, "getMe", map[string]any{}, &botInfo); err == nil && botInfo.OK { bot.username = botInfo.Result.Username }
+	if bot.username == "" { log.Println("Telegram bot username unavailable; referral links will use storefront URLs") } else { log.Printf("Telegram bot username: @%s", bot.username) }
 	log.Println("Dujiao-Next Telegram Bot starting (long polling)")
 	if channel != nil {
 		log.Println("Dujiao-Next Channel client enabled")
@@ -455,6 +461,10 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 	command := strings.ToLower(parts[0])
 	switch command {
 	case "/start":
+		if len(parts) > 1 && strings.HasPrefix(parts[1], "aff_") {
+			code := strings.TrimSpace(strings.TrimPrefix(parts[1], "aff_"))
+			if len(code) >= 6 && len(code) <= 12 { _, _ = b.db.Exec("UPDATE users SET affiliate_code=? WHERE telegram_id=?", code, msg.From.ID) }
+		}
 		if lang := b.getLanguage(msg.From.ID); lang == "" {
 			b.sendLanguagePicker(ctx, msg.Chat.ID)
 		} else {
@@ -758,6 +768,12 @@ func (b *Bot) affiliateURL(d MallAffiliateDashboard) string {
 	return strings.TrimRight(b.mall.baseURL, "/") + "/" + strings.TrimLeft(path, "/")
 }
 
+func (b *Bot) getAffiliateAttribution(userID int64) string {
+	var code string
+	_ = b.db.QueryRow("SELECT affiliate_code FROM users WHERE telegram_id=?", userID).Scan(&code)
+	return strings.TrimSpace(code)
+}
+
 func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, userID int64) {
 	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
 	token := b.getMallToken(userID)
@@ -774,6 +790,7 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 		return
 	}
 	link := b.affiliateURL(d)
+	if b.username != "" && d.AffiliateCode != "" { link = fmt.Sprintf("https://t.me/%s?start=aff_%s", b.username, d.AffiliateCode) }
 	message := fmt.Sprintf("📣 推广返利\n\n联盟ID: %s\n\n邀请链接: %s\n\n👆 点击数: %d\n📦 有效订单: %d\n📈 转化率: %.2f%%\n⏳ 待确认佣金: ¥%s\n💰 可提现佣金: ¥%s\n✅ 已提现佣金: ¥%s\n\n提现门槛: ¥100.00，可用渠道: USDT / 支付宝\n\n把上面的链接转发给好友，对方通过这个 Bot 下单后，你会获得对应订单返利。",
 		d.AffiliateCode, link, d.ClickCount, d.ValidOrderCount, d.ConversionRate, d.PendingCommission, d.AvailableCommission, d.WithdrawnCommission)
 	rows := [][]InlineKeyboardButton{
@@ -815,6 +832,7 @@ func (b *Bot) shareAffiliateLink(ctx context.Context, chatID int64, lang string,
 	d, err := b.mall.AffiliateDashboard(ctx, token)
 	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	link := b.affiliateURL(d)
+	if b.username != "" && d.AffiliateCode != "" { link = fmt.Sprintf("https://t.me/%s?start=aff_%s", b.username, d.AffiliateCode) }
 	if link == "" { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	_ = b.send(ctx, chatID, link+"\n这是我的专属邀请链接，欢迎通过这个 Bot 下单。", ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:"↩️返回返利中心", CallbackData:"menu:affiliate"}}}})
 }
@@ -1352,7 +1370,7 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 	}
 	items:=b.purchaseItems(session,product)
 	formData:=b.purchaseManualFormData(session,product.ID)
-	preview,err:=b.mall.PreviewOrder(ctx,b.getMallToken(userID),items,formData);if err!=nil{log.Printf("preview order: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	preview,err:=b.mall.PreviewOrder(ctx,b.getMallToken(userID),items,formData,b.getAffiliateAttribution(userID));if err!=nil{log.Printf("preview order: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	channels,err:=b.mall.OrderPaymentChannels(ctx,b.getMallToken(userID),preview.TotalAmount,items);if err!=nil{log.Printf("order payment channels: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	message:=fmt.Sprintf("%s\n\n%s\n%s: %s %s\n%s: %d",localized(lang,"purchase_preview"),localizedValue(product.Title,lang),localized(lang,"total_amount"),preview.TotalAmount,preview.Currency,localized(lang,"quantity"),session.Quantity)
 	rows:=[][]InlineKeyboardButton{}
@@ -1720,7 +1738,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 		b.beginManualForm(ctx,chatID,lang,userID,sessionID,product)
 		return
 	}
-	result,err:=b.mall.CreateOrderAndPay(ctx,b.getMallToken(userID),b.purchaseItems(session,product),channelID,true,b.purchaseManualFormData(session,product.ID))
+	result,err:=b.mall.CreateOrderAndPay(ctx,b.getMallToken(userID),b.purchaseItems(session,product),channelID,true,b.purchaseManualFormData(session,product.ID),b.getAffiliateAttribution(userID))
 	if err!=nil{log.Printf("create product order: %v",err);b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"));return}
 	_,_=b.db.Exec("UPDATE purchase_sessions SET order_no=?,payment_id=?,payment_expires_at=?,payment_chat_id=?,payment_reminder_stage=0,payment_last_status='pending_payment' WHERE id=? AND telegram_id=?",result.OrderNo,result.PaymentID,result.ExpiresAt,chatID,sessionID,userID)
 	if result.OrderNo==""{b.sendText(ctx,chatID,localized(lang,"order_create_failed"));return}
