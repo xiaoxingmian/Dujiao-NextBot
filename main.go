@@ -767,6 +767,10 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		b.answerCallback(ctx, q.ID, "")
 		sid, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "purchase:check:"), 10, 64)
 		if err == nil { b.checkProductOrder(ctx, chatID, lang, q.From.ID, sid) }
+	case strings.HasPrefix(q.Data, "purchase:cancel:"):
+		b.answerCallback(ctx, q.ID, "")
+		sid, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "purchase:cancel:"), 10, 64)
+		if err == nil { b.cancelProductOrder(ctx,chatID,lang,q.From.ID,sid) }
 	case strings.HasPrefix(q.Data, "purchase:retry:"):
 		b.answerCallback(ctx, q.ID, "")
 		sid, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "purchase:retry:"), 10, 64)
@@ -1593,8 +1597,11 @@ func (b *Bot) showPurchaseQuantity(ctx context.Context, chatID int64, lang strin
 	product, err := b.mall.Product(ctx, session.ProductSlug)
 	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
-	if minQty < 1 { minQty = 1 }; if maxQty < minQty { maxQty = 99 }
-	if product.IsSoldOut { b.sendText(ctx, chatID, localized(lang, "sold_out")); return }
+	if minQty < 1 { minQty = 1 }; if maxQty < 1 { maxQty = 99 }
+	stock := productAvailableStock(product, nil)
+	if len(product.SKUs)>0 { if sku,ok:=selectedSKU(product,session.SKUID);ok { stock=productAvailableStock(product,&sku) } }
+	if stock==0 || (stock>0 && stock<minQty) { b.sendText(ctx,chatID,localized(lang,"sold_out"));return }
+	if stock>0 && maxQty>stock { maxQty=stock }; if maxQty<minQty { b.sendText(ctx,chatID,localized(lang,"sold_out"));return }
 	price := lowestProductPrice(product)
 	spec := "DEFAULT"
 	if len(product.SKUs) > 0 {
@@ -1620,7 +1627,9 @@ func (b *Bot) showPurchaseQuantity(ctx context.Context, chatID int64, lang strin
 func (b *Bot) changePurchaseQuantity(ctx context.Context, chatID int64, lang string, userID, sessionID int64, delta int) {
 	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
 	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
-	minQty,maxQty:=product.MinPurchaseQuantity,product.MaxPurchaseQuantity;if minQty<1{minQty=1};if maxQty<minQty{maxQty=99}
+	minQty,maxQty:=product.MinPurchaseQuantity,product.MaxPurchaseQuantity;if minQty<1{minQty=1};if maxQty<1{maxQty=99}
+	stock:=productAvailableStock(product,nil);if len(product.SKUs)>0{if sku,ok:=selectedSKU(product,session.SKUID);ok{stock=productAvailableStock(product,&sku)}}
+	if stock==0||(stock>0&&stock<minQty){b.sendText(ctx,chatID,localized(lang,"sold_out"));return};if stock>0&&maxQty>stock{maxQty=stock};if maxQty<minQty{b.sendText(ctx,chatID,localized(lang,"sold_out"));return}
 	next:=session.Quantity+delta;if next<minQty{next=minQty};if next>maxQty{next=maxQty}
 	_,_=b.db.Exec("UPDATE purchase_sessions SET quantity=? WHERE id=? AND telegram_id=?",next,session.ID,userID)
 	b.showPurchaseQuantity(ctx,chatID,lang,userID,sessionID)
@@ -1629,8 +1638,10 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
 	if session.OrderCreated!=0{b.checkProductOrder(ctx,chatID,lang,userID,sessionID);return}
 	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
-	if product.IsSoldOut{b.sendText(ctx,chatID,localized(lang,"sold_out"));return}
-	if len(product.SKUs)>0{sku,ok:=selectedSKU(product,session.SKUID);if !ok||!sku.IsActive||sku.IsSoldOut{b.sendSKUChoices(ctx,chatID,lang,userID,sessionID,product);return}}
+	stock:=productAvailableStock(product,nil)
+	if len(product.SKUs)>0{sku,ok:=selectedSKU(product,session.SKUID);if !ok||!sku.IsActive||sku.IsSoldOut{b.sendSKUChoices(ctx,chatID,lang,userID,sessionID,product);return};stock=productAvailableStock(product,&sku)}
+	minQty:=product.MinPurchaseQuantity;if minQty<1{minQty=1}
+	if stock==0||(stock>0&&stock<minQty)||session.Quantity<minQty||(stock>0&&session.Quantity>stock){b.sendText(ctx,chatID,localized(lang,"sold_out"));return}
 	if product.FulfillmentType=="manual" && len(product.ManualFormSchema)>0 && (strings.TrimSpace(session.ManualFormJSON)=="" || strings.TrimSpace(session.ManualFormJSON)=="{}") {
 		b.beginManualForm(ctx, chatID, lang, userID, sessionID, product)
 		return
@@ -2034,9 +2045,18 @@ func (b *Bot) checkProductOrder(ctx context.Context, chatID int64, lang string, 
 	rows := [][]InlineKeyboardButton{}
 	if order.Status == "pending_payment" {
 		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "retry_payment"), CallbackData: fmt.Sprintf("purchase:retry:%d", sessionID)}})
+		rows = append(rows, []InlineKeyboardButton{{Text: "❌取消订单", CallbackData: fmt.Sprintf("purchase:cancel:%d", sessionID)}})
 	}
 	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "orders"), CallbackData: "menu:orders"}, {Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
+}
+
+func (b *Bot) cancelProductOrder(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
+	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil||session.OrderNo==""{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
+	order,err:=b.mall.CancelOrder(ctx,b.getMallToken(userID),session.OrderNo)
+	if err!=nil{log.Printf("cancel order %s: %v",session.OrderNo,err);b.sendText(ctx,chatID,"取消订单失败，请稍后重试。");return}
+	if order.Status=="canceled"{var msgID int;_ = b.db.QueryRow("SELECT payment_message_id FROM purchase_sessions WHERE id=?",sessionID).Scan(&msgID);b.deleteMessage(ctx,chatID,msgID);_,_=b.db.Exec("UPDATE purchase_sessions SET payment_message_id=0,payment_last_status='canceled' WHERE id=?",sessionID)}
+	b.checkProductOrder(ctx,chatID,lang,userID,sessionID)
 }
 
 func (b *Bot) showOrderRetryChannels(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
