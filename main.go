@@ -282,8 +282,8 @@ func (b *Bot) processPaymentReminders(ctx context.Context) {
 		if order.Status != "pending_payment" {
 			_,_ = b.db.Exec("UPDATE purchase_sessions SET payment_reminder_stage=2 WHERE id=?",item.sessionID)
 			if item.lastStatus != order.Status {
-				message := fmt.Sprintf("%s\\n\\n%s: %s\\n%s: %s\\n%s: %s %s",localized(lang,"order_status_updated"),localized(lang,"order_number"),order.OrderNo,localized(lang,"order_status"),order.Status,localized(lang,"total_amount"),order.TotalAmount,order.Currency)
-				if order.Fulfillment != nil && order.Fulfillment.Payload != "" { message += "\\n\\n" + localized(lang,"delivery_content") + ":\\n" + order.Fulfillment.Payload }
+				message := fmt.Sprintf("%s\n\n%s: %s\n%s: %s\n%s: %s %s",localized(lang,"order_status_updated"),localized(lang,"order_number"),order.OrderNo,localized(lang,"order_status"),order.Status,localized(lang,"total_amount"),order.TotalAmount,order.Currency)
+				if order.Fulfillment != nil && order.Fulfillment.Payload != "" { message += "\n\n" + localized(lang,"delivery_content") + ":\n" + order.Fulfillment.Payload }
 				markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:localized(lang,"order_details"),CallbackData:fmt.Sprintf("purchase:check:%d",item.sessionID)}}}}
 				if err := b.send(ctx,item.chatID,message,markup); err != nil { log.Printf("send order status notification for %s: %v",item.orderNo,err); continue }
 				_,_ = b.db.Exec("UPDATE purchase_sessions SET payment_last_status=? WHERE id=?",order.Status,item.sessionID)
