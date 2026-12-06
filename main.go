@@ -561,11 +561,14 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 					b.sendText(ctx, msg.Chat.ID, "数量格式不正确，请输入正整数。")
 					return
 				}
-				product, productErr := b.mall.Product(ctx, session.ProductSlug)
+				product, productErr := b.mall.Product(ctx, session.ProductSlug, b.getMallToken(msg.From.ID))
 				if productErr != nil { b.sendText(ctx, msg.Chat.ID, localized(lang, "api_error")); return }
 				minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
-				if minQty < 1 { minQty = 1 }; if maxQty < minQty { maxQty = 99 }
-				if qty < minQty || qty > maxQty {
+				if minQty < 1 { minQty = 1 }; if maxQty < 1 { maxQty = 99 }
+				stock:=productAvailableStock(product,nil)
+				if len(product.SKUs)>0 { if sku,ok:=selectedSKU(product,session.SKUID);ok { stock=productAvailableStock(product,&sku) } }
+				if stock==0 || (stock>0 && stock<minQty) || (stock>0 && maxQty>stock) { if stock>0 { maxQty=stock } }
+				if qty < minQty || qty > maxQty || stock==0 || (stock>0 && qty>stock) {
 					b.sendText(ctx, msg.Chat.ID, fmt.Sprintf("购买数量需在 %d 至 %d 之间，请重新输入。", minQty, maxQty))
 					return
 				}
@@ -1614,13 +1617,16 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, 
 	if len(product.SKUs) > 0 {
 		for _, sku := range product.SKUs {
 			if !sku.IsActive || sku.IsSoldOut { continue }
+			minQty:=product.MinPurchaseQuantity;if minQty<1{minQty=1};skuStock:=productAvailableStock(product,&sku);if skuStock==0||(skuStock>0&&skuStock<minQty){continue}
 			spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
 				label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPriceForMember(product,sku,profile.MemberLevelID), productStockDisplay(product,&sku))
 			if len(label) > 60 { label = label[:57] + "..." }
 			if sessionErr == nil { rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}}) }
 		}
 	} else if !product.IsSoldOut && sessionErr == nil {
-		rows = append(rows, []InlineKeyboardButton{{Text: fmt.Sprintf("立即购买 · %s%s", currency, effectiveProductPrice(product,profile.MemberLevelID)), CallbackData: fmt.Sprintf("buy:%d", sessionID)}})
+		minQty:=product.MinPurchaseQuantity;if minQty<1{minQty=1};stock:=productAvailableStock(product,nil)
+		if stock<0 || stock>=minQty { rows = append(rows, []InlineKeyboardButton{{Text: fmt.Sprintf("立即购买 · %s%s", currency, effectiveProductPrice(product,profile.MemberLevelID)), CallbackData: fmt.Sprintf("buy:%d", sessionID)}}) }
+	}
 	}
 	rows = append(rows, []InlineKeyboardButton{{Text: "≪ 返回列表", CallbackData: fmt.Sprintf("products:category:%d", product.CategoryID)}})
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
@@ -1670,6 +1676,7 @@ func (b *Bot) sendSKUChoices(ctx context.Context, chatID int64, lang string, use
 	currency := envOr("CURRENCY_SYMBOL", "¥")
 	for _, sku := range product.SKUs {
 		if !sku.IsActive || sku.IsSoldOut { continue }
+		minQty:=product.MinPurchaseQuantity;if minQty<1{minQty=1};skuStock:=productAvailableStock(product,&sku);if skuStock==0||(skuStock>0&&skuStock<minQty){continue}
 		spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
 		label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPriceForMember(product,sku,profile.MemberLevelID), productStockDisplay(product,&sku))
 		if len(label) > 60 { label = label[:57] + "..." }
