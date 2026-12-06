@@ -1740,7 +1740,7 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 	}
 	currency := envOr("CURRENCY_SYMBOL", "¥")
 	shopName := envOr("SHOP_NAME", "✨ Demo机器人")
-	description := envOr("SHOP_DESCRIPTION", "Dujiao-Next 商城机器人")
+	description := strings.TrimSpace(os.Getenv("SHOP_DESCRIPTION"))
 	coverURL := strings.TrimSpace(os.Getenv("SHOP_COVER_URL"))
 	welcomeMessage := localized(lang, "greeting")
 	channelDisplayNameSet := false
@@ -1776,9 +1776,12 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 			log.Printf("load Dujiao-Next site config: %v", err)
 		}
 	}
-	text := fmt.Sprintf("%s\n\n%s\n\n👋 %s\n\n👤 ID: %d\n💰 %s: %s%s\n📦 %s: %d\n💳 %s: %s%.2f\n\n👇 %s",
-		shopName, description,
-		welcomeMessage, user.ID, localized(lang, "balance"), currency, balanceDisplay,
+	intro := shopName
+	if description != "" {
+		intro += "\n\n" + description
+	}
+	text := fmt.Sprintf("%s\n\n👋 %s\n\n👤 ID: %d\n💰 %s: %s%s\n📦 %s: %d\n💳 %s: %s%.2f\n\n👇 %s",
+		intro, welcomeMessage, user.ID, localized(lang, "balance"), currency, balanceDisplay,
 		localized(lang, "completed_orders"), stats.CompletedOrders, localized(lang, "total_spent"), currency, stats.TotalSpent,
 		localized(lang, "choose_action"))
 	text = strings.ReplaceAll(text, "{name}", name)
