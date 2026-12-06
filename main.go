@@ -667,15 +667,29 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		b.sendWallet(ctx, chatID, lang, q.From)
 	case q.Data == "menu:orders":
 		b.answerCallback(ctx, q.ID, "")
-		b.sendOrders(ctx, chatID, lang, q.From.ID, 1)
+		b.sendOrders(ctx, chatID, lang, q.From.ID, "", 1)
 	case strings.HasPrefix(q.Data, "orders:view:"):
 		b.answerCallback(ctx, q.ID, "")
 		orderNo := strings.TrimPrefix(q.Data, "orders:view:")
 		if orderNo != "" { b.sendOrderDetail(ctx, chatID, lang, q.From.ID, orderNo) }
+	case strings.HasPrefix(q.Data, "orders:filter:"):
+		b.answerCallback(ctx, q.ID, "")
+		parts := strings.Split(q.Data, ":")
+		if len(parts) == 4 {
+			status := parts[2]
+			if status == "all" { status = "" }
+			page, err := strconv.Atoi(parts[3])
+			if err == nil && page > 0 { b.sendOrders(ctx, chatID, lang, q.From.ID, status, page) }
+		}
 	case strings.HasPrefix(q.Data, "orders:page:"):
 		b.answerCallback(ctx, q.ID, "")
-		page, err := strconv.Atoi(strings.TrimPrefix(q.Data, "orders:page:"))
-		if err == nil && page > 0 { b.sendOrders(ctx, chatID, lang, q.From.ID, page) }
+		parts := strings.Split(q.Data, ":")
+		if len(parts) == 4 {
+			status := parts[2]
+			if status == "all" { status = "" }
+			page, err := strconv.Atoi(parts[3])
+			if err == nil && page > 0 { b.sendOrders(ctx, chatID, lang, q.From.ID, status, page) }
+		}
 	case q.Data == "menu:products" || q.Data == "products:categories":
 		b.answerCallback(ctx, q.ID, "")
 		b.sendCategories(ctx, chatID, lang)
@@ -1117,7 +1131,48 @@ func (b *Bot) redeemGiftCard(ctx context.Context, chatID, userID int64, lang, co
 	_ = b.send(ctx, chatID, message, markup)
 }
 
-func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID int64, page int) {
+func orderStatusLabel(status string) string {
+	switch status {
+	case "pending_payment": return "⏳ 待支付"
+	case "paid": return "💳 已支付"
+	case "fulfilling", "processing": return "🔄 处理中"
+	case "partially_delivered": return "📦 部分交付"
+	case "delivered": return "📦 已交付"
+	case "completed": return "✅ 已完成"
+	case "canceled": return "❌ 已取消"
+	case "expired": return "⌛ 已过期"
+	default: return status
+	}
+}
+
+func orderStatusIcon(status string) string {
+	switch status {
+	case "pending_payment": return "⏳"
+	case "completed": return "✅"
+	case "canceled": return "❌"
+	case "expired": return "⌛"
+	default: return "📦"
+	}
+}
+
+func orderProductNames(items []MallOrderItem, lang string) string {
+	names := make([]string, 0, len(items))
+	for _, item := range items {
+		name := strings.TrimSpace(localizedValue(item.Title, lang))
+		if name == "" { continue }
+		if item.Quantity > 1 { name += fmt.Sprintf(" ×%d", item.Quantity) }
+		names = append(names, name)
+	}
+	if len(names) == 0 { return "订单商品" }
+	return strings.Join(names, "、")
+}
+
+func ordersStatusKey(status string) string {
+	if status == "" { return "all" }
+	return status
+}
+
+func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID int64, status string, page int) {
 	if b.mall == nil {
 		b.sendText(ctx, chatID, localized(lang, "mall_not_configured"))
 		return
@@ -1127,28 +1182,46 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 		b.sendText(ctx, chatID, localized(lang, "orders_login_required"))
 		return
 	}
-	orders, pagination, err := b.mall.OrdersPage(ctx, token, "", page, 5)
+	if page < 1 { page = 1 }
+	orders, pagination, err := b.mall.OrdersPage(ctx, token, status, page, 5)
 	if err != nil {
 		log.Printf("load orders: %v", err)
 		b.sendText(ctx, chatID, localized(lang, "api_error"))
 		return
 	}
-	if len(orders) == 0 {
-		b.sendText(ctx, chatID, localized(lang, "no_orders"))
-		return
-	}
 	var message strings.Builder
-	message.WriteString(localized(lang, "orders_title"))
-	rows := make([][]InlineKeyboardButton, 0, len(orders)+2)
+	message.WriteString("📦 我的订单")
+	if len(orders) == 0 {
+		message.WriteString("\n\n暂无订单记录")
+	} else {
+		for _, order := range orders {
+			currency := strings.TrimSpace(order.Currency)
+			if currency == "" { currency = "CNY" }
+			symbol := "¥"
+			switch strings.ToUpper(currency) {
+			case "USD": symbol = "$"
+			case "TWD": symbol = "NT$"
+			case "EUR": symbol = "€"
+			}
+			fmt.Fprintf(&message, "\n\n%s  %s\n   %s%s · \n\x60\x60\x60\n%s\n\x60\x60\x60",
+				orderProductNames(order.Items, lang), orderStatusLabel(order.Status), symbol, order.TotalAmount, order.OrderNo)
+		}
+	}
+	rows := [][]InlineKeyboardButton{{
+		{Text: "全部", CallbackData: "orders:filter:all:1"},
+		{Text: "代支付", CallbackData: "orders:filter:pending_payment:1"},
+		{Text: "已完成", CallbackData: "orders:filter:completed:1"},
+	}}
 	for _, order := range orders {
-		fmt.Fprintf(&message, "\n\n#%s\n%s: %s\n%s: %s", order.OrderNo, localized(lang, "order_status"), order.Status, localized(lang, "price"), order.TotalAmount)
-		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "order_details") + " #" + order.OrderNo, CallbackData: "orders:view:" + order.OrderNo}})
+		label := orderProductNames(order.Items, lang)
+		if len([]rune(label)) > 28 { label = string([]rune(label)[:28]) + "…" }
+		rows = append(rows, []InlineKeyboardButton{{Text: orderStatusIcon(order.Status) + label + " · " + order.TotalAmount, CallbackData: "orders:view:" + order.OrderNo}})
 	}
 	nav := []InlineKeyboardButton{}
-	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "‹", CallbackData: fmt.Sprintf("orders:page:%d", page-1)}) }
-	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("orders:page:%d", page+1)}) }
+	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "‹", CallbackData: fmt.Sprintf("orders:page:%s:%d", ordersStatusKey(status), page-1)}) }
+	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("orders:page:%s:%d", ordersStatusKey(status), page+1)}) }
 	if len(nav) > 0 { rows = append(rows, nav) }
-	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
+	rows = append(rows, []InlineKeyboardButton{{Text: "≪返回主菜单", CallbackData: "menu:home"}})
 	_ = b.send(ctx, chatID, message.String(), ReplyMarkup{InlineKeyboard: rows})
 }
 
