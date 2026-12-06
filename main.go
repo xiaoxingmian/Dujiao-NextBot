@@ -150,6 +150,12 @@ func main() {
 		log.Fatal(err)
 	}
 
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS purchase_quantity_input (
+		telegram_id INTEGER PRIMARY KEY,
+		session_id INTEGER NOT NULL,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil { log.Fatal(err) }
+
 	for _, migration := range []string{
 		"ALTER TABLE purchase_sessions ADD COLUMN sku_id INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE purchase_sessions ADD COLUMN order_no TEXT NOT NULL DEFAULT ''",
@@ -445,6 +451,31 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 		b.cancelManualForm(msg.From.ID)
 		b.sendText(ctx, msg.Chat.ID, localized(b.getLanguage(msg.From.ID), "manual_form_cancelled"))
 	default:
+		if text := strings.TrimSpace(msg.Text); text != "" && !strings.HasPrefix(text, "/") {
+			var sessionID int64
+			err := b.db.QueryRow("SELECT session_id FROM purchase_quantity_input WHERE telegram_id=?", msg.From.ID).Scan(&sessionID)
+			if err == nil {
+				_, _ = b.db.Exec("DELETE FROM purchase_quantity_input WHERE telegram_id=?", msg.From.ID)
+				lang := b.getLanguage(msg.From.ID)
+				qty, parseErr := strconv.Atoi(text)
+				session, sessionErr := b.getPurchaseSession(msg.From.ID, sessionID)
+				if parseErr != nil || qty < 1 || sessionErr != nil {
+					b.sendText(ctx, msg.Chat.ID, "数量格式不正确，请输入正整数。")
+					return
+				}
+				product, productErr := b.mall.Product(ctx, session.ProductSlug)
+				if productErr != nil { b.sendText(ctx, msg.Chat.ID, localized(lang, "api_error")); return }
+				minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
+				if minQty < 1 { minQty = 1 }; if maxQty < minQty { maxQty = 99 }
+				if qty < minQty || qty > maxQty {
+					b.sendText(ctx, msg.Chat.ID, fmt.Sprintf("购买数量需在 %d 至 %d 之间，请重新输入。", minQty, maxQty))
+					return
+				}
+				_, _ = b.db.Exec("UPDATE purchase_sessions SET quantity=? WHERE id=? AND telegram_id=?", qty, sessionID, msg.From.ID)
+				b.showPurchaseQuantity(ctx, msg.Chat.ID, lang, msg.From.ID, sessionID)
+				return
+			}
+		}
 		if strings.TrimSpace(msg.Text) != "" && !strings.HasPrefix(strings.TrimSpace(msg.Text), "/") && b.hasActiveManualForm(msg.From.ID) {
 			lang := b.getLanguage(msg.From.ID)
 			b.receiveManualFormAnswer(ctx, msg.Chat.ID, msg.From.ID, lang, strings.TrimSpace(msg.Text))
@@ -651,6 +682,9 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		sessionID, err := strconv.ParseInt(parts[2], 10, 64)
 		if err != nil { return }
 		switch parts[1] {
+		case "inputqty":
+			_, _ = b.db.Exec("INSERT INTO purchase_quantity_input(telegram_id,session_id) VALUES(?,?) ON CONFLICT(telegram_id) DO UPDATE SET session_id=excluded.session_id,created_at=CURRENT_TIMESTAMP", q.From.ID, sessionID)
+			b.sendText(ctx, chatID, "✏️ 请输入购买数量：")
 		case "inc": b.changePurchaseQuantity(ctx, chatID, lang, q.From.ID, sessionID, 1)
 		case "dec": b.changePurchaseQuantity(ctx, chatID, lang, q.From.ID, sessionID, -1)
 		case "confirm": b.confirmPurchasePreview(ctx, chatID, lang, q.From.ID, sessionID)
@@ -1130,20 +1164,35 @@ func (b *Bot) selectPurchaseSKU(ctx context.Context, chatID int64, lang string, 
 	b.showPurchaseQuantity(ctx,chatID,lang,userID,sessionID)
 }
 func (b *Bot) showPurchaseQuantity(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
-	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
-	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
-	minQty,maxQty:=product.MinPurchaseQuantity,product.MaxPurchaseQuantity;if minQty<1{minQty=1};if maxQty<minQty{maxQty=99}
-	if product.IsSoldOut{b.sendText(ctx,chatID,localized(lang,"sold_out"));return}
-	price:=product.PriceAmount
-	if len(product.SKUs)>0{sku,ok:=selectedSKU(product,session.SKUID);if !ok||!sku.IsActive||sku.IsSoldOut{b.sendSKUChoices(ctx,chatID,lang,userID,sessionID,product);return};price=sku.PriceAmount}
-	if session.Quantity<minQty{session.Quantity=minQty};if session.Quantity>maxQty{session.Quantity=maxQty}
-	_,_=b.db.Exec("UPDATE purchase_sessions SET quantity=? WHERE id=? AND telegram_id=?",session.Quantity,session.ID,userID)
-	message:=fmt.Sprintf("%s\n\n%s\n%s: %s\n%s: %d",localized(lang,"quantity_title"),localizedValue(product.Title,lang),localized(lang,"price"),price,localized(lang,"quantity"),session.Quantity)
-	rows:=[][]InlineKeyboardButton{{{Text:"−",CallbackData:fmt.Sprintf("purchase:dec:%d",session.ID)},{Text:fmt.Sprintf("%d",session.Quantity),CallbackData:"purchase:noop"},{Text:"+",CallbackData:fmt.Sprintf("purchase:inc:%d",session.ID)}},{{Text:localized(lang,"continue_button"),CallbackData:fmt.Sprintf("purchase:confirm:%d",session.ID)}}}
-	if len(product.SKUs)>1{rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"change_sku"),CallbackData:fmt.Sprintf("purchase:choose:%d",session.ID)}})}
-	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"back_products"),CallbackData:fmt.Sprintf("products:category:%d",session.CategoryID)}})
-	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows})
+	session, err := b.getPurchaseSession(userID, sessionID)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
+	product, err := b.mall.Product(ctx, session.ProductSlug)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
+	if minQty < 1 { minQty = 1 }; if maxQty < minQty { maxQty = 99 }
+	if product.IsSoldOut { b.sendText(ctx, chatID, localized(lang, "sold_out")); return }
+	price := product.PriceAmount
+	spec := "DEFAULT"
+	if len(product.SKUs) > 0 {
+		sku, ok := selectedSKU(product, session.SKUID)
+		if !ok || !sku.IsActive || sku.IsSoldOut { b.sendSKUChoices(ctx, chatID, lang, userID, sessionID, product); return }
+		price = sku.PriceAmount
+		spec = formatSKUSpec(sku)
+	}
+	if session.Quantity < minQty { session.Quantity = minQty }; if session.Quantity > maxQty { session.Quantity = maxQty }
+	_, _ = b.db.Exec("UPDATE purchase_sessions SET quantity=? WHERE id=? AND telegram_id=?", session.Quantity, session.ID, userID)
+	currency := envOr("CURRENCY_SYMBOL", "¥")
+	total := price
+	if unit, e := strconv.ParseFloat(price, 64); e == nil { total = fmt.Sprintf("%.2f", unit*float64(session.Quantity)) }
+	message := fmt.Sprintf("📋 订单确认\n\n商品: %s\n规格: %s\n单价: %s%s\n数量: %d\n总价: %s%s", localizedValue(product.Title, lang), spec, currency, price, session.Quantity, currency, total)
+	rows := [][]InlineKeyboardButton{
+		{{Text: strconv.Itoa(session.Quantity), CallbackData: "purchase:noop"}, {Text: "+", CallbackData: fmt.Sprintf("purchase:inc:%d", session.ID)}, {Text: "✏️ 输入数量", CallbackData: fmt.Sprintf("purchase:inputqty:%d", session.ID)}},
+		{{Text: "✅ 确认下单", CallbackData: fmt.Sprintf("purchase:confirm:%d", session.ID)}},
+		{{Text: "↩️ 返回商品", CallbackData: fmt.Sprintf("products:category:%d", session.CategoryID)}},
+	}
+	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
 }
+
 func (b *Bot) changePurchaseQuantity(ctx context.Context, chatID int64, lang string, userID, sessionID int64, delta int) {
 	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
 	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
