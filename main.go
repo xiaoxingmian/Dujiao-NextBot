@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"net/url"
@@ -1203,8 +1204,8 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 			case "TWD": symbol = "NT$"
 			case "EUR": symbol = "€"
 			}
-			fmt.Fprintf(&message, "\n\n%s  %s\n   %s%s · \n\x60\x60\x60\n%s\n\x60\x60\x60",
-				orderProductNames(order.Items, lang), orderStatusLabel(order.Status), symbol, order.TotalAmount, order.OrderNo)
+			fmt.Fprintf(&message, "\n\n%s  %s\n   %s%s · \n<code>%s</code>",
+				html.EscapeString(orderProductNames(order.Items, lang)), orderStatusLabel(order.Status), symbol, html.EscapeString(order.TotalAmount), html.EscapeString(order.OrderNo))
 		}
 	}
 	rows := [][]InlineKeyboardButton{{
@@ -1222,7 +1223,9 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("orders:page:%s:%d", ordersStatusKey(status), page+1)}) }
 	if len(nav) > 0 { rows = append(rows, nav) }
 	rows = append(rows, []InlineKeyboardButton{{Text: "≪返回主菜单", CallbackData: "menu:home"}})
-	_ = b.send(ctx, chatID, message.String(), ReplyMarkup{InlineKeyboard: rows})
+	payload := map[string]any{"chat_id": chatID, "text": message.String(), "parse_mode": "HTML"}
+	if len(rows) > 0 { payload["reply_markup"] = ReplyMarkup{InlineKeyboard: rows} }
+	if err := b.api(ctx, "sendMessage", payload, nil); err != nil { log.Printf("send orders: %v", err) }
 }
 
 func (b *Bot) sendOrderDetail(ctx context.Context, chatID int64, lang string, userID int64, orderNo string) {
