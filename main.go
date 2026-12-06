@@ -560,6 +560,12 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	case q.Data == "menu:help":
 		b.answerCallback(ctx, q.ID, "")
 		b.sendHelpCenter(ctx, chatID, lang)
+	case strings.HasPrefix(q.Data, "help:item:"):
+		b.answerCallback(ctx, q.ID, "")
+		b.sendHelpItem(ctx, chatID, lang, strings.TrimPrefix(q.Data, "help:item:"))
+	case q.Data == "help:home":
+		b.answerCallback(ctx, q.ID, "")
+		b.sendHome(ctx, chatID, lang, q.From)
 	case q.Data == "menu:affiliate":
 		b.answerCallback(ctx, q.ID, "")
 		b.sendAffiliate(ctx, chatID, lang, q.From.ID)
@@ -1877,33 +1883,75 @@ func menuCallbackForKey(key string) string {
 }
 
 func (b *Bot) sendHelpCenter(ctx context.Context, chatID int64, lang string) {
-	if b.channel != nil {
-		cfg, _ := b.channel.Snapshot()
-		if cfg.Enabled && cfg.Help.Enabled {
-			parts := []string{}
-			if title := strings.TrimSpace(cfg.Help.Title.Text(lang)); title != "" { parts = append(parts, title) }
-			if intro := strings.TrimSpace(cfg.Help.Intro.Text(lang)); intro != "" { parts = append(parts, intro) }
-			items := cfg.Help.Items
-			sort.SliceStable(items, func(i, j int) bool { return items[i].Order < items[j].Order })
-				for _, item := range items {
-					if !item.Enabled { continue }
-					heading := strings.TrimSpace(item.Title.Text(lang))
-					body := strings.TrimSpace(item.Content.Text(lang))
-					if heading != "" && body != "" { parts = append(parts, heading+"\n"+body) } else if body != "" { parts = append(parts, body) } else if heading != "" { parts = append(parts, heading) }
-				}
-			if hint := strings.TrimSpace(cfg.Help.CenterHint.Text(lang)); hint != "" { parts = append(parts, hint) }
-			if hint := strings.TrimSpace(cfg.Help.SupportHint.Text(lang)); hint != "" { parts = append(parts, hint) }
-			if len(parts) > 0 {
-				markup := ReplyMarkup{}
-				if strings.TrimSpace(cfg.Basic.SupportURL) != "" {
-					markup.InlineKeyboard = [][]InlineKeyboardButton{{{Text: localized(lang, "help_button"), URL: cfg.Basic.SupportURL}}}
-				}
-				b.send(ctx, chatID, strings.Join(parts, "\n\n"), markup)
-				return
+	if b.channel == nil {
+		b.sendText(ctx, chatID, localized(lang, "help"))
+		return
+	}
+	cfg, _ := b.channel.Snapshot()
+	if !cfg.Enabled || !cfg.Help.Enabled {
+		b.sendText(ctx, chatID, localized(lang, "help"))
+		return
+	}
+
+	parts := []string{}
+	if title := strings.TrimSpace(cfg.Help.Title.Text(lang)); title != "" { parts = append(parts, title) }
+	if intro := strings.TrimSpace(cfg.Help.Intro.Text(lang)); intro != "" { parts = append(parts, intro) }
+	if hint := strings.TrimSpace(cfg.Help.CenterHint.Text(lang)); hint != "" { parts = append(parts, hint) }
+	if len(parts) == 0 { parts = append(parts, "❓ 帮助中心") }
+
+	items := append([]struct {
+		Key string `json:"key"`
+		Enabled bool `json:"enabled"`
+		Order int `json:"order"`
+		Summary ChannelText `json:"summary"`
+		Title ChannelText `json:"title"`
+		Content ChannelText `json:"content"`
+		ShowSupportLink bool `json:"show_support_link"`
+	}(nil), cfg.Help.Items...)
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Order < items[j].Order })
+	markup := ReplyMarkup{}
+	row := []InlineKeyboardButton{}
+	for _, item := range items {
+		if !item.Enabled { continue }
+		key := strings.TrimSpace(item.Key)
+		label := strings.TrimSpace(item.Title.Text(lang))
+		if key == "" || label == "" || len("help:item:"+key) > 64 { continue }
+		row = append(row, InlineKeyboardButton{Text: label, CallbackData: "help:item:"+key})
+		if len(row) == 2 { markup.InlineKeyboard = append(markup.InlineKeyboard, row); row = []InlineKeyboardButton{} }
+	}
+	if len(row) > 0 { markup.InlineKeyboard = append(markup.InlineKeyboard, row) }
+	markup.InlineKeyboard = append(markup.InlineKeyboard, []InlineKeyboardButton{{Text: "≪ 返回主菜单", CallbackData: "help:home"}})
+	if err := b.send(ctx, chatID, strings.Join(parts, "\n\n"), markup); err != nil { log.Printf("send help center: %v", err) }
+}
+
+func (b *Bot) sendHelpItem(ctx context.Context, chatID int64, lang, key string) {
+	if b.channel == nil { b.sendHelpCenter(ctx, chatID, lang); return }
+	cfg, _ := b.channel.Snapshot()
+	if !cfg.Enabled || !cfg.Help.Enabled { b.sendHelpCenter(ctx, chatID, lang); return }
+	for _, item := range cfg.Help.Items {
+		if !item.Enabled || strings.TrimSpace(item.Key) != key { continue }
+		title := strings.TrimSpace(item.Title.Text(lang))
+		body := strings.TrimSpace(item.Content.Text(lang))
+		if title == "" { title = strings.TrimSpace(item.Summary.Text(lang)) }
+		if title == "" { title = "❓ 帮助中心" }
+		message := title
+		if body != "" { message += "\n\n" + body }
+		markup := ReplyMarkup{}
+		if item.ShowSupportLink {
+			if url := strings.TrimSpace(cfg.Basic.SupportURL); url != "" {
+				markup.InlineKeyboard = append(markup.InlineKeyboard, []InlineKeyboardButton{{Text: "💬 联系客服", URL: url}})
+			} else if hint := strings.TrimSpace(cfg.Help.SupportHint.Text(lang)); hint != "" {
+				message += "\n\n" + hint
+			} else {
+				message += "\n\n当前还没有配置客服链接，请稍后再试。"
 			}
 		}
+		markup.InlineKeyboard = append(markup.InlineKeyboard, []InlineKeyboardButton{{Text: "≪ 返回帮助中心", CallbackData: "menu:help"}})
+		if err := b.send(ctx, chatID, message, markup); err != nil { log.Printf("send help item %q: %v", key, err) }
+		return
 	}
-	b.sendText(ctx, chatID, localized(lang, "help"))
+	b.answerCallback(ctx, "", "")
+	b.sendHelpCenter(ctx, chatID, lang)
 }
 
 func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User) {
