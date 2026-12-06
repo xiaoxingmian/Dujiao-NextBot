@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"net/mail"
 	"regexp"
 	"unicode/utf8"
@@ -1724,6 +1725,28 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+func normalizeCoverURL(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", fmt.Errorf("invalid cover URL: %w", err)
+	}
+	if parsed.IsAbs() {
+		if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return "", fmt.Errorf("cover URL must be an absolute HTTP or HTTPS URL")
+		}
+		return parsed.String(), nil
+	}
+	base, err := url.Parse(strings.TrimRight(strings.TrimSpace(os.Getenv("MALL_BASE_URL")), "/") + "/")
+	if err != nil || base.Scheme == "" || base.Host == "" {
+		return "", fmt.Errorf("cannot resolve relative cover URL: MALL_BASE_URL is not a valid absolute URL")
+	}
+	return base.ResolveReference(parsed).String(), nil
+}
+
 func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User) {
 	name := strings.TrimSpace(user.FirstName)
 	if name == "" { name = user.Username }
@@ -1792,7 +1815,12 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 		{{Text: localized(lang, "help_button"), CallbackData: "menu:help"}, {Text: "Mini App", CallbackData: "menu:miniapp"}},
 	}}
 	if cover := coverURL; cover != "" {
-		if err := b.sendPhoto(ctx, chatID, cover); err != nil { log.Printf("send cover: %v", err) }
+		absoluteCover, err := normalizeCoverURL(cover)
+		if err != nil {
+			log.Printf("send cover: %v", err)
+		} else if err := b.sendPhoto(ctx, chatID, absoluteCover); err != nil {
+			log.Printf("send cover: %v", err)
+		}
 	}
 	if err := b.send(ctx, chatID, text, markup); err != nil { log.Printf("send home: %v", err) }
 }
