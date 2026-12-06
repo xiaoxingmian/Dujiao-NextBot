@@ -1581,13 +1581,13 @@ func productAvailableStock(product MallProduct, sku *MallSKU) int {
 	if sku != nil {
 		switch product.FulfillmentType {
 		case "manual":
-			if product.StockQuantityHidden || sku.StockQuantityHidden || product.StockDisplayMode!="exact" || sku.StockDisplayMode!="exact" { if sku.StockStatus=="out_of_stock" { return 0 }; return -1 }
+			if product.StockQuantityHidden || sku.StockQuantityHidden || (product.StockDisplayMode!="" && product.StockDisplayMode!="exact") || (sku.StockDisplayMode!="" && sku.StockDisplayMode!="exact") { if sku.StockStatus=="out_of_stock" { return 0 }; return -1 }
 			if sku.ManualStockTotal < 0 { return -1 }; return sku.ManualStockTotal
 		case "auto":
-			if product.StockQuantityHidden || sku.StockQuantityHidden || product.StockDisplayMode!="exact" || sku.StockDisplayMode!="exact" { if sku.StockStatus=="out_of_stock" { return 0 }; return -1 }
+			if product.StockQuantityHidden || sku.StockQuantityHidden || (product.StockDisplayMode!="" && product.StockDisplayMode!="exact") || (sku.StockDisplayMode!="" && sku.StockDisplayMode!="exact") { if sku.StockStatus=="out_of_stock" { return 0 }; return -1 }
 			if sku.AutoStockAvailable < 0 { return -1 }; return sku.AutoStockAvailable
 		case "upstream":
-			if product.StockQuantityHidden || sku.StockQuantityHidden || product.StockDisplayMode!="exact" || sku.StockDisplayMode!="exact" { if sku.StockStatus=="out_of_stock" { return 0 }; return -1 }
+			if product.StockQuantityHidden || sku.StockQuantityHidden || (product.StockDisplayMode!="" && product.StockDisplayMode!="exact") || (sku.StockDisplayMode!="" && sku.StockDisplayMode!="exact") { if sku.StockStatus=="out_of_stock" { return 0 }; return -1 }
 			if sku.UpstreamStock < 0 { return -1 }; return sku.UpstreamStock
 		}
 	}
