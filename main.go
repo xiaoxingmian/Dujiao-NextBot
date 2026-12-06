@@ -455,7 +455,7 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 			b.sendLanguagePicker(ctx, msg.Chat.ID)
 			return
 		}
-		b.sendText(ctx, msg.Chat.ID, localized(lang, "help"))
+		b.sendHelpCenter(ctx, msg.Chat.ID, lang)
 	case "/cancel":
 		b.cancelManualForm(msg.From.ID)
 		b.sendText(ctx, msg.Chat.ID, localized(b.getLanguage(msg.From.ID), "manual_form_cancelled"))
