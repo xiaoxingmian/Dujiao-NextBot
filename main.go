@@ -1828,18 +1828,18 @@ func (b *Bot) sendHelpCenter(ctx context.Context, chatID int64, lang string) {
 		cfg, _ := b.channel.Snapshot()
 		if cfg.Enabled && cfg.Help.Enabled {
 			parts := []string{}
-			if title := strings.TrimSpace(cfg.Help.Title); title != "" { parts = append(parts, title) }
-			if intro := strings.TrimSpace(cfg.Help.Intro); intro != "" { parts = append(parts, intro) }
+			if title := strings.TrimSpace(cfg.Help.Title.Text(lang)); title != "" { parts = append(parts, title) }
+			if intro := strings.TrimSpace(cfg.Help.Intro.Text(lang)); intro != "" { parts = append(parts, intro) }
 			items := cfg.Help.Items
 			sort.SliceStable(items, func(i, j int) bool { return items[i].Order < items[j].Order })
 				for _, item := range items {
 					if !item.Enabled { continue }
-					heading := strings.TrimSpace(item.Title)
-					body := strings.TrimSpace(item.Content)
+					heading := strings.TrimSpace(item.Title.Text(lang))
+					body := strings.TrimSpace(item.Content.Text(lang))
 					if heading != "" && body != "" { parts = append(parts, heading+"\n"+body) } else if body != "" { parts = append(parts, body) } else if heading != "" { parts = append(parts, heading) }
 				}
-			if hint := strings.TrimSpace(cfg.Help.CenterHint); hint != "" { parts = append(parts, hint) }
-			if hint := strings.TrimSpace(cfg.Help.SupportHint); hint != "" { parts = append(parts, hint) }
+			if hint := strings.TrimSpace(cfg.Help.CenterHint.Text(lang)); hint != "" { parts = append(parts, hint) }
+			if hint := strings.TrimSpace(cfg.Help.SupportHint.Text(lang)); hint != "" { parts = append(parts, hint) }
 			if len(parts) > 0 {
 				markup := ReplyMarkup{}
 				if strings.TrimSpace(cfg.Basic.SupportURL) != "" {
