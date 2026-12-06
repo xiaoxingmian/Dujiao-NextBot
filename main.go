@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
+	"mime/multipart"
 	"log"
 	"net/http"
 	"net/url"
@@ -2583,6 +2585,33 @@ func (b *Bot) sendTracked(ctx context.Context, chatID int64, text string, markup
 func (b *Bot) deleteMessage(ctx context.Context, chatID int64, messageID int) {
 	if messageID > 0 { if err := b.api(ctx, "deleteMessage", map[string]any{"chat_id":chatID,"message_id":messageID}, nil); err != nil { log.Printf("delete payment message %d: %v",messageID,err) } }
 }
+func (b *Bot) sendTextFile(ctx context.Context, chatID int64, filename, content string) error {
+	var body bytes.Buffer
+	writer:=multipart.NewWriter(&body)
+	if err:=writer.WriteField("chat_id",strconv.FormatInt(chatID,10));err!=nil{return err}
+	part,err:=writer.CreateFormFile("document",filename);if err!=nil{return err}
+	if _,err=io.WriteString(part,content);err!=nil{return err}
+	if err=writer.Close();err!=nil{return err}
+	req,err:=http.NewRequestWithContext(ctx,http.MethodPost,telegramAPI+b.token+"/sendDocument",&body);if err!=nil{return err}
+	req.Header.Set("Content-Type",writer.FormDataContentType())
+	resp,err:=b.http.Do(req);if err!=nil{return err};defer resp.Body.Close()
+	var result TelegramResponse[json.RawMessage]
+	if err:=json.NewDecoder(resp.Body).Decode(&result);err!=nil{return err}
+	if !result.OK{return fmt.Errorf("Telegram sendDocument: %s",result.Desc)}
+	return nil
+}
+
+func (b *Bot) sendDeliveryResult(ctx context.Context, chatID int64, lang, orderNo string, sections []string, markup ReplyMarkup) error {
+	content:=strings.Join(sections,"\n\n")
+	if len(content)<=3500 {
+		message:=fmt.Sprintf("✅ %s\n\n%s: %s\n\n%s",localized(lang,"delivery_completed"),localized(lang,"order_number"),orderNo,content)
+		return b.send(ctx,chatID,message,markup)
+	}
+	message:=fmt.Sprintf("✅ %s\n\n%s: %s\n\n%s",localized(lang,"delivery_completed"),localized(lang,"order_number"),orderNo,localized(lang,"delivery_file_attached"))
+	if err:=b.send(ctx,chatID,message,markup);err!=nil{return err}
+	return b.sendTextFile(ctx,chatID,"delivery-"+orderNo+".txt",content)
+}
+
 func (b *Bot) sendPaymentQR(ctx context.Context, chatID int64, qrCode, caption string, markup ReplyMarkup) (int, error) {
 	qrCode = strings.TrimSpace(qrCode)
 	if strings.HasPrefix(qrCode,"https://") || strings.HasPrefix(qrCode,"http://") {
