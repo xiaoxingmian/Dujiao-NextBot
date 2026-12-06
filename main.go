@@ -959,7 +959,9 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 		}
 	}
 	for _,ch:=range channels{if ch.ID==0{continue};name:=strings.TrimSpace(ch.Name);if name==""{name=ch.ProviderType+"/"+ch.ChannelType};rows=append(rows,[]InlineKeyboardButton{{Text:name,CallbackData:fmt.Sprintf("purchase:channel:%d:%d",sessionID,ch.ID)}})}
-	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"manual_form_edit"),CallbackData:fmt.Sprintf("manual:edit:%d",session.ID)}})
+	if product.FulfillmentType == "manual" && len(product.ManualFormSchema) > 0 && strings.TrimSpace(session.ManualFormJSON) != "" && strings.TrimSpace(session.ManualFormJSON) != "{}" {
+		rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"manual_form_edit"),CallbackData:fmt.Sprintf("manual:edit:%d",session.ID)}})
+	}
 	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"back_quantity"),CallbackData:fmt.Sprintf("buy:%d",session.ID)}})
 	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows})
 }
