@@ -2654,6 +2654,13 @@ func (b *Bot) sendPhotoBytes(ctx context.Context, chatID int64, data []byte, cap
 
 func (b *Bot) sendPaymentQR(ctx context.Context, chatID int64, qrCode, caption string, markup ReplyMarkup) (int, error) {
 	qrCode = strings.TrimSpace(qrCode)
+	if qrCode!="" && !strings.HasPrefix(qrCode,"data:image/") && !strings.HasPrefix(qrCode,"http://") && !strings.HasPrefix(qrCode,"https://") {
+		if data,err:=base64.StdEncoding.DecodeString(qrCode);err==nil && len(data)>8 {
+			if bytes.HasPrefix(data,[]byte("\x89PNG")) || bytes.HasPrefix(data,[]byte("\xff\xd8\xff")) || bytes.HasPrefix(data,[]byte("GIF8")) {
+				if id,err:=b.sendPhotoBytes(ctx,chatID,data,caption,markup);err==nil{return id,nil}else{log.Printf("send base64 payment QR: %v",err)}
+			}
+		}
+	}
 	if strings.HasPrefix(qrCode,"data:image/") {
 		if comma:=strings.Index(qrCode,",");comma>0 {
 			encoded:=qrCode[comma+1:]
