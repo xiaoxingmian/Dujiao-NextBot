@@ -33,6 +33,22 @@ type ChannelBotConfig struct {
 		Enabled bool `json:"enabled"`
 		Message map[string]string `json:"message"`
 	} `json:"welcome"`
+	Help struct {
+		Enabled bool `json:"enabled"`
+		Title string `json:"title"`
+		Intro string `json:"intro"`
+		CenterHint string `json:"center_hint"`
+		SupportHint string `json:"support_hint"`
+		Items []struct {
+			Key string `json:"key"`
+			Enabled bool `json:"enabled"`
+			Order int `json:"order"`
+			Summary string `json:"summary"`
+			Title string `json:"title"`
+			Content string `json:"content"`
+			ShowSupportLink bool `json:"show_support_link"`
+		} `json:"items"`
+	} `json:"help"`
 	Menu json.RawMessage `json:"menu"`
 }
 
