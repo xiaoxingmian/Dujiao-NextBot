@@ -1654,13 +1654,12 @@ func formatSKUSpec(sku MallSKU) string {
 func selectedSKU(product MallProduct, id uint) (MallSKU, bool) { for _, sku := range product.SKUs { if sku.ID == id { return sku, true } }; return MallSKU{}, false }
 func (b *Bot) sendSKUChoices(ctx context.Context, chatID int64, lang string, userID, sessionID int64, product MallProduct) {
 	rows := [][]InlineKeyboardButton{}
+	profile,_:=b.mall.Me(ctx,b.getMallToken(userID))
 	currency := envOr("CURRENCY_SYMBOL", "¥")
-	stock := productAvailableStock(product, nil)
 	for _, sku := range product.SKUs {
 		if !sku.IsActive || sku.IsSoldOut { continue }
 		spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
-		skuStock := productAvailableStock(product, &sku)
-			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPriceForMember(product,sku,profile.MemberLevelID), productStockDisplay(product,&sku))
+		label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPriceForMember(product,sku,profile.MemberLevelID), productStockDisplay(product,&sku))
 		if len(label) > 60 { label = label[:57] + "..." }
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}})
 	}
@@ -1678,8 +1677,9 @@ func (b *Bot) selectPurchaseSKU(ctx context.Context, chatID int64, lang string, 
 func (b *Bot) showPurchaseQuantity(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
 	session, err := b.getPurchaseSession(userID, sessionID)
 	if err != nil { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
-	product, err := b.mall.Product(ctx, session.ProductSlug)
+	product, err := b.mall.Product(ctx, session.ProductSlug, b.getMallToken(userID))
 	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	profile,_:=b.mall.Me(ctx,b.getMallToken(userID))
 	minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
 	if minQty < 1 { minQty = 1 }; if maxQty < 1 { maxQty = 99 }
 	stock := productAvailableStock(product, nil)
