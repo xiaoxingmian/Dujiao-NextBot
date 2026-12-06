@@ -57,6 +57,7 @@ type MallUserProfile struct {
 	Email string `json:"email"`
 	Nickname string `json:"nickname"`
 	Locale string `json:"locale"`
+	MemberLevelID int64 `json:"member_level_id"`
 	TotalSpent string `json:"total_spent"`
 	TotalRecharged string `json:"total_recharged"`
 }
@@ -102,6 +103,9 @@ type MallCreateAndPayResult struct {
 	OrderNo string `json:"order_no"`
 	OrderPaid bool `json:"order_paid"`
 	PaymentID uint `json:"payment_id"`
+	ProviderType string `json:"provider_type"`
+	ChannelType string `json:"channel_type"`
+	InteractionMode string `json:"interaction_mode"`
 	PayURL string `json:"pay_url"`
 	QRCode string `json:"qr_code"`
 	WalletAddress string `json:"wallet_address"`
@@ -119,6 +123,9 @@ type MallPaymentLaunch struct {
 	InteractionMode string `json:"interaction_mode"`
 	PayURL string `json:"pay_url"`
 	QRCode string `json:"qr_code"`
+	WalletAddress string `json:"wallet_address"`
+	ChainAmount string `json:"chain_amount"`
+	Chain string `json:"chain"`
 	ExpiresAt string `json:"expires_at"`
 }
 
@@ -206,14 +213,30 @@ type MallSKU struct {
 	SKUCode string `json:"sku_code"`
 	SpecValues map[string]any `json:"spec_values"`
 	PriceAmount string `json:"price_amount"`
+	PromotionPriceAmount string `json:"promotion_price_amount"`
+	MemberPriceAmount string `json:"member_price_amount"`
+	ManualStockTotal int `json:"manual_stock_total"`
+	ManualStockSold int `json:"manual_stock_sold"`
+	AutoStockAvailable int `json:"auto_stock_available"`
+	UpstreamStock int `json:"upstream_stock"`
+	StockStatus string `json:"stock_status"`
 	IsSoldOut bool `json:"is_sold_out"`
 	IsActive bool `json:"is_active"`
 }
 
+type MallMemberLevelPrice struct {
+	MemberLevelID int64 `json:"member_level_id"`
+	PriceAmount string `json:"price_amount"`
+	MemberPriceAmount string `json:"member_price_amount"`
+}
 type MallProduct struct {
 	ID uint `json:"id"`
 	ManualFormSchema map[string]any `json:"manual_form_schema"`
 	SKUs []MallSKU `json:"skus"`
+	MemberPrices []MallMemberLevelPrice `json:"member_prices"`
+	PromotionPriceAmount string `json:"promotion_price_amount"`
+	StockStatus string `json:"stock_status"`
+	PurchaseType string `json:"purchase_type"`
 	CategoryID           int64             `json:"category_id"`
 	Slug                 string            `json:"slug"`
 	Title                map[string]string `json:"title"`
@@ -381,6 +404,13 @@ func (c *MallClient) CaptureOrderPayment(ctx context.Context, token string, paym
 	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
 	return err
 }
+func (c *MallClient) CancelOrder(ctx context.Context, token, orderNo string) (MallOrderDetail, error) {
+	var response APIEnvelope[MallOrderDetail]
+	err := c.post(ctx, "/orders/"+url.PathEscape(orderNo)+"/cancel", token, map[string]any{}, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+
 func (c *MallClient) OrderDetail(ctx context.Context, token, orderNo string) (MallOrderDetail, error) {
 	var response APIEnvelope[MallOrderDetail]
 	err := c.request(ctx, http.MethodGet, "/orders/"+url.PathEscape(orderNo), nil, token, nil, &response)
@@ -503,9 +533,11 @@ func (c *MallClient) Products(ctx context.Context, page, pageSize int, categoryI
 	return response.Data, pagination, err
 }
 
-func (c *MallClient) Product(ctx context.Context, slug string) (MallProduct, error) {
+func (c *MallClient) Product(ctx context.Context, slug string, tokens ...string) (MallProduct, error) {
 	var response APIEnvelope[MallProduct]
-	err := c.get(ctx, "/public/products/"+url.PathEscape(slug), nil, &response)
+	token := ""
+	if len(tokens) > 0 { token = strings.TrimSpace(tokens[0]) }
+	err := c.request(ctx, http.MethodGet, "/public/products/"+url.PathEscape(slug), nil, token, nil, &response)
 	if err == nil && response.StatusCode != 0 {
 		err = fmt.Errorf("Dujiao-Next API: %s", response.Message)
 	}
