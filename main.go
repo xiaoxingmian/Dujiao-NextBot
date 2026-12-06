@@ -1310,6 +1310,20 @@ func (b *Bot) sendOrderDetail(ctx context.Context, chatID int64, lang string, us
 	message := fmt.Sprintf("📦 订单状态\n\n📋 订单号: %s\n💰 金额: %s%s\n📊 状态: %s",
 		order.OrderNo, symbol, order.TotalAmount, orderStatusLabel(order.Status))
 
+	// Show fulfillment details returned by the store (for example, delivered account credentials).
+	if order.Fulfillment != nil {
+		if fulfillmentStatus := strings.TrimSpace(order.Fulfillment.Status); fulfillmentStatus != "" {
+			message += "\n📦 " + localized(lang, "fulfillment_status") + ": " + fulfillmentStatus
+		}
+		if payload := strings.TrimSpace(order.Fulfillment.Payload); payload != "" {
+			message += "\n\n" + localized(lang, "delivery_content") + ":\n" + payload
+		} else {
+			message += "\n\n" + localized(lang, "delivery_content") + ":\n" + "暂无交付信息"
+		}
+	} else {
+		message += "\n\n" + localized(lang, "delivery_content") + ":\n" + "暂无交付信息"
+	}
+
 	rows := [][]InlineKeyboardButton{
 		{{Text: "🔄🔍查看订单状态", CallbackData: "orders:refresh:" + orderNo}},
 		{{Text: "≪返回主菜单", CallbackData: "menu:home"}},
