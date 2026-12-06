@@ -788,7 +788,7 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 func (b *Bot) sendAffiliateRecords(ctx context.Context, chatID int64, lang string, userID int64, kind string) {
 	token := b.getMallToken(userID)
 	if b.mall == nil || token == "" { b.sendText(ctx, chatID, localized(lang, "orders_login_required")); return }
-	records, page, err := b.mall.AffiliateRecords(ctx, token, kind, 1, 10)
+	records, _, err := b.mall.AffiliateRecords(ctx, token, kind, 1, 10)
 	if err != nil { log.Printf("load affiliate records: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	title, empty := "🧾 佣金记录", "暂无佣金记录"
 	if kind == "withdraws" { title, empty = "🏦 提现记录", "暂无提现记录" }
@@ -805,7 +805,6 @@ func (b *Bot) sendAffiliateRecords(ctx context.Context, chatID int64, lang strin
 	}
 	rows := [][]InlineKeyboardButton{}
 	if kind == "withdraws" { rows = append(rows, []InlineKeyboardButton{{Text:"💸申请提现", CallbackData:"affiliate:withdraw"}}) }
-	if page.TotalPage > 1 { rows = append(rows, []InlineKeyboardButton{{Text:"下一页", CallbackData:"affiliate:"+kind+":2"}}) }
 	rows = append(rows, []InlineKeyboardButton{{Text:"↩️返回返利中心", CallbackData:"menu:affiliate"}}, []InlineKeyboardButton{{Text:"≪返回主菜单", CallbackData:"menu:home"}})
 	_ = b.send(ctx, chatID, out.String(), ReplyMarkup{InlineKeyboard: rows})
 }
