@@ -1268,6 +1268,37 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 }
 
 // formatDeliveryData renders the structured fulfillment data returned by Dujiao-Next.
+func collectOrderDeliveries(order MallOrderDetail, lang string) []string {
+	sections := make([]string, 0)
+	var walk func(MallOrderDetail)
+	walk = func(current MallOrderDetail) {
+		if current.Fulfillment != nil {
+			var section strings.Builder
+			if current.OrderNo != "" && current.OrderNo != order.OrderNo {
+				fmt.Fprintf(&section, "📦 子订单: %s\n", current.OrderNo)
+			}
+			if status := strings.TrimSpace(current.Fulfillment.Status); status != "" {
+				fmt.Fprintf(&section, "📊 %s: %s\n", localized(lang, "fulfillment_status"), status)
+			}
+			delivery := strings.TrimSpace(current.Fulfillment.Payload)
+			if delivery == "" {
+				delivery = formatDeliveryData(current.Fulfillment.DeliveryData)
+			}
+			if delivery != "" {
+				fmt.Fprintf(&section, "%s:\n%s", localized(lang, "delivery_content"), delivery)
+			}
+			if strings.TrimSpace(section.String()) != "" {
+				sections = append(sections, strings.TrimSpace(section.String()))
+			}
+		}
+		for _, child := range current.Children {
+			walk(child)
+		}
+	}
+	walk(order)
+	return sections
+}
+
 func formatDeliveryData(raw json.RawMessage) string {
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
@@ -1327,20 +1358,10 @@ func (b *Bot) sendOrderDetail(ctx context.Context, chatID int64, lang string, us
 	message := fmt.Sprintf("📦 订单状态\n\n📋 订单号: %s\n💰 金额: %s%s\n📊 状态: %s",
 		order.OrderNo, symbol, order.TotalAmount, orderStatusLabel(order.Status))
 
-	// Show fulfillment details returned by the store (for example, delivered account credentials).
-	if order.Fulfillment != nil {
-		if fulfillmentStatus := strings.TrimSpace(order.Fulfillment.Status); fulfillmentStatus != "" {
-			message += "\n📦 " + localized(lang, "fulfillment_status") + ": " + fulfillmentStatus
-		}
-		delivery := strings.TrimSpace(order.Fulfillment.Payload)
-		if delivery == "" {
-			delivery = formatDeliveryData(order.Fulfillment.DeliveryData)
-		}
-		if delivery != "" {
-			message += "\n\n" + localized(lang, "delivery_content") + ":\n" + delivery
-		} else {
-			message += "\n\n" + localized(lang, "delivery_content") + ":\n" + "暂无交付信息"
-		}
+	// Fulfillment can belong to child orders (sub-orders), not the parent order.
+	deliverySections := collectOrderDeliveries(order, lang)
+	if len(deliverySections) > 0 {
+		message += "\n\n" + strings.Join(deliverySections, "\n\n")
 	} else {
 		message += "\n\n" + localized(lang, "delivery_content") + ":\n" + "暂无交付信息"
 	}
