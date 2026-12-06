@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/mail"
 	"os"
 	"os/signal"
 	"strconv"
@@ -1137,13 +1138,10 @@ func (b *Bot) receiveManualFormAnswer(ctx context.Context, chatID, userID int64,
 	value := strings.TrimSpace(answer)
 	if value == "-" && !field.Required { value = "" }
 	if value == "" && field.Required { b.sendText(ctx, chatID, localized(lang, "manual_form_invalid")); b.promptManualFormField(ctx, chatID, lang, session.ID, field, session.ManualFormIndex, len(fields), nil); return }
-	if value != "" && (field.Type == "select" || field.Type == "radio") && len(field.Options) > 0 {
-		valid := false
-		for _, option := range field.Options {
-			if value == manualOptionLabel(option, lang) || value == fmt.Sprint(option) { valid = true; break }
-			if m, ok := option.(map[string]any); ok && value == fmt.Sprint(m["value"]) { valid = true; break }
-		}
-		if !valid { b.sendText(ctx, chatID, localized(lang, "manual_form_invalid")); b.promptManualFormField(ctx, chatID, lang, session.ID, field, session.ManualFormIndex, len(fields), nil); return }
+	if !validateManualFieldValue(field, value) {
+		b.sendText(ctx, chatID, localized(lang, "manual_form_invalid"))
+		b.promptManualFormField(ctx, chatID, lang, session.ID, field, session.ManualFormIndex, len(fields), nil)
+		return
 	}
 	values := map[string]string{}
 	if strings.TrimSpace(session.ManualFormJSON) != "" { _ = json.Unmarshal([]byte(session.ManualFormJSON), &values) }
@@ -1157,6 +1155,36 @@ func (b *Bot) receiveManualFormAnswer(ctx context.Context, chatID, userID int64,
 	if next < len(fields) { b.promptManualFormField(ctx, chatID, lang, session.ID, fields[next], next, len(fields), nil); return }
 	b.sendText(ctx, chatID, localized(lang, "manual_form_done"))
 	b.confirmPurchasePreview(ctx, chatID, lang, userID, session.ID)
+}
+
+func validateManualFieldValue(field ManualFormField, value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" { return !field.Required }
+	switch field.Type {
+	case "email":
+		addr, err := mail.ParseAddress(value)
+		return err == nil && addr.Address == value && strings.Contains(value, "@")
+	case "number", "numeric", "integer":
+		n, err := strconv.ParseFloat(value, 64)
+		if err != nil { return false }
+		if field.Type == "integer" { return n == float64(int64(n)) }
+		return true
+	case "tel", "phone":
+		digits := 0
+		for _, r := range value {
+			if r >= '0' && r <= '9' { digits++; continue }
+			if strings.ContainsRune("+()- .", r) { continue }
+			return false
+		}
+		return digits >= 5
+	case "select", "radio":
+		if len(field.Options) == 0 { return true }
+		for _, option := range field.Options {
+			if value == manualOptionValue(option) || value == manualOptionLabel(option, "zh-CN") { return true }
+		}
+		return false
+	}
+	return true
 }
 
 func boolToInt(value bool) int { if value { return 1 }; return 0 }
