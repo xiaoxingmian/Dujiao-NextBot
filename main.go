@@ -1899,15 +1899,7 @@ func (b *Bot) sendHelpCenter(ctx context.Context, chatID int64, lang string) {
 	if hint := strings.TrimSpace(cfg.Help.CenterHint.Text(lang)); hint != "" { parts = append(parts, hint) }
 	if len(parts) == 0 { parts = append(parts, "❓ 帮助中心") }
 
-	items := append([]struct {
-		Key string `json:"key"`
-		Enabled bool `json:"enabled"`
-		Order int `json:"order"`
-		Summary ChannelText `json:"summary"`
-		Title ChannelText `json:"title"`
-		Content ChannelText `json:"content"`
-		ShowSupportLink bool `json:"show_support_link"`
-	}(nil), cfg.Help.Items...)
+	items := cfg.Help.Items
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Order < items[j].Order })
 	markup := ReplyMarkup{}
 	row := []InlineKeyboardButton{}
@@ -1950,7 +1942,6 @@ func (b *Bot) sendHelpItem(ctx context.Context, chatID int64, lang, key string) 
 		if err := b.send(ctx, chatID, message, markup); err != nil { log.Printf("send help item %q: %v", key, err) }
 		return
 	}
-	b.answerCallback(ctx, "", "")
 	b.sendHelpCenter(ctx, chatID, lang)
 }
 
