@@ -1758,8 +1758,10 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 	if balance, walletErr := b.mall.Wallet(ctx, b.getMallToken(userID)); walletErr == nil {
 		balanceValue, balanceErr := strconv.ParseFloat(balance.Balance, 64)
 		totalValue, totalErr := strconv.ParseFloat(preview.TotalAmount, 64)
-		if balanceErr == nil && totalErr == nil && balanceValue >= totalValue {
-			rows = append(rows, []InlineKeyboardButton{{Text:localized(lang,"pay_with_wallet"),CallbackData:fmt.Sprintf("purchase:wallet:%d",sessionID)}})
+		if balanceErr == nil && totalErr == nil && (balanceValue >= totalValue || len(channels)==0) {
+			label:=localized(lang,"pay_with_wallet")
+			if balanceValue<totalValue { label += "（余额不足，请先充值）" }
+			rows = append(rows, []InlineKeyboardButton{{Text:label,CallbackData:fmt.Sprintf("purchase:wallet:%d",sessionID)}})
 		}
 	}
 	for _,ch:=range channels{if ch.ID==0{continue};name:=strings.TrimSpace(ch.Name);if name==""{name=ch.ProviderType+"/"+ch.ChannelType};rows=append(rows,[]InlineKeyboardButton{{Text:name,CallbackData:fmt.Sprintf("purchase:channel:%d:%d",sessionID,ch.ID)}})}
@@ -2120,7 +2122,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 		return
 	}
 	result,err:=b.mall.CreateOrderAndPay(ctx,b.getMallToken(userID),b.purchaseItems(session,product),channelID,true,b.purchaseManualFormData(session,product.ID),b.getAffiliateAttribution(userID))
-	if err!=nil{log.Printf("create product order: %v",err);b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"));return}
+	if err!=nil{log.Printf("create product order: %v",err);if channelID==0{b.sendText(ctx,chatID,"钱包余额不足或余额支付暂不可用，请先充值后重试。")}else{b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"))};return}
 	_,_=b.db.Exec("UPDATE purchase_sessions SET order_no=?,payment_id=?,payment_expires_at=?,payment_chat_id=?,payment_reminder_stage=0,payment_last_status='pending_payment',manual_delivery=? WHERE id=? AND telegram_id=?",result.OrderNo,result.PaymentID,result.ExpiresAt,chatID,boolToInt(product.FulfillmentType=="manual"),sessionID,userID)
 	if result.OrderNo==""{b.sendText(ctx,chatID,localized(lang,"order_create_failed"));return}
 	message:=fmt.Sprintf("%s\n\n%s: %s",localized(lang,"order_created"),localized(lang,"order_number"),result.OrderNo)
