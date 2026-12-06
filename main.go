@@ -1032,10 +1032,11 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, ca
 	if len(nav)>0 { rows=append(rows,nav) }
 	rows=append(rows,[]InlineKeyboardButton{{Text: localized(lang,"back_categories"),CallbackData:"products:back"},{Text:localized(lang,"back_home"),CallbackData:"menu:home"}})
 	markup := ReplyMarkup{InlineKeyboard: rows}
+	messageText := details.String()
 	if messageID > 0 {
-		if err := b.editMessage(ctx, chatID, messageID, localized(lang, "product_list_title"), markup); err == nil { return } else { log.Printf("edit product page: %v", err) }
+		if err := b.editMessage(ctx, chatID, messageID, messageText, markup); err == nil { return } else { log.Printf("edit product page: %v", err) }
 	}
-	_ = b.send(ctx, chatID, localized(lang, "product_list_title"), markup)
+	_ = b.send(ctx, chatID, messageText, markup)
 }
 
 func lowestProductPrice(product MallProduct) string {
