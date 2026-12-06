@@ -1818,15 +1818,33 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 		absoluteCover, err := normalizeCoverURL(cover)
 		if err != nil {
 			log.Printf("send cover: %v", err)
-		} else if err := b.sendPhoto(ctx, chatID, absoluteCover); err != nil {
-			log.Printf("send cover: %v", err)
+		} else if err := b.sendPhotoCaption(ctx, chatID, absoluteCover, text, markup); err != nil {
+			log.Printf("send home photo with caption: %v", err)
+			if fallbackErr := b.send(ctx, chatID, text, markup); fallbackErr != nil {
+				log.Printf("send home fallback: %v", fallbackErr)
+			}
+		} else {
+			return
 		}
 	}
 	if err := b.send(ctx, chatID, text, markup); err != nil { log.Printf("send home: %v", err) }
 }
 
-func (b *Bot) sendPhoto(ctx context.Context, chatID int64, photo string) error {
-	return b.api(ctx, "sendPhoto", map[string]any{"chat_id": chatID, "photo": photo}, nil)
+func (b *Bot) sendPhotoCaption(ctx context.Context, chatID int64, photo, caption string, markup ReplyMarkup) error {
+	// Telegram photo captions are limited to 1024 characters.
+	runes := []rune(caption)
+	if len(runes) > 1024 {
+		caption = string(runes[:1023]) + "…"
+	}
+	payload := map[string]any{
+		"chat_id": chatID,
+		"photo": photo,
+		"caption": caption,
+	}
+	if len(markup.InlineKeyboard) > 0 {
+		payload["reply_markup"] = markup
+	}
+	return b.api(ctx, "sendPhoto", payload, nil)
 }
 
 func (b *Bot) sendText(ctx context.Context, chatID int64, text string) {
