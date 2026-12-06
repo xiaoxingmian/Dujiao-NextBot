@@ -161,6 +161,7 @@ func main() {
 		"ALTER TABLE purchase_sessions ADD COLUMN payment_expires_at TEXT NOT NULL DEFAULT ''",
 		"ALTER TABLE purchase_sessions ADD COLUMN payment_chat_id INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE purchase_sessions ADD COLUMN payment_reminder_stage INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE purchase_sessions ADD COLUMN payment_last_status TEXT NOT NULL DEFAULT ''",
 	} {
 		if _, err := db.Exec(migration); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			log.Printf("purchase session migration: %v", err)
@@ -221,6 +222,7 @@ type paymentReminderCandidate struct {
 	paymentID uint
 	expiresAt string
 	stage int
+	lastStatus string
 }
 
 func parsePaymentExpiry(value string) (time.Time, bool) {
@@ -249,14 +251,14 @@ func (b *Bot) runPaymentReminders(ctx context.Context) {
 
 func (b *Bot) processPaymentReminders(ctx context.Context) {
 	if b.mall == nil { return }
-	rows, err := b.db.Query(`SELECT id,telegram_id,payment_chat_id,order_no,payment_id,payment_expires_at,payment_reminder_stage
+	rows, err := b.db.Query(`SELECT id,telegram_id,payment_chat_id,order_no,payment_id,payment_expires_at,payment_reminder_stage,payment_last_status
 		FROM purchase_sessions
-		WHERE order_no<>'' AND payment_chat_id<>0 AND payment_expires_at<>'' AND payment_reminder_stage<2`)
+		WHERE order_no<>'' AND payment_chat_id<>0`)
 	if err != nil { log.Printf("load payment reminders: %v", err); return }
 	candidates := []paymentReminderCandidate{}
 	for rows.Next() {
 		var item paymentReminderCandidate
-		if err := rows.Scan(&item.sessionID,&item.userID,&item.chatID,&item.orderNo,&item.paymentID,&item.expiresAt,&item.stage); err != nil {
+		if err := rows.Scan(&item.sessionID,&item.userID,&item.chatID,&item.orderNo,&item.paymentID,&item.expiresAt,&item.stage,&item.lastStatus); err != nil {
 			log.Printf("scan payment reminder: %v", err)
 			continue
 		}
@@ -266,23 +268,29 @@ func (b *Bot) processPaymentReminders(ctx context.Context) {
 
 	now := time.Now()
 	for _, item := range candidates {
-		expires, ok := parsePaymentExpiry(item.expiresAt)
-		if !ok { continue }
-		if now.Before(expires.Add(-10*time.Minute)) { continue }
+		expires, expiryOK := parsePaymentExpiry(item.expiresAt)
 		token := b.getMallToken(item.userID)
 		if token == "" { continue }
-		if item.paymentID > 0 {
+		if item.paymentID > 0 && expiryOK && item.stage < 2 && !now.Before(expires.Add(-10*time.Minute)) {
 			if err := b.mall.CaptureOrderPayment(ctx,token,item.paymentID); err != nil {
 				log.Printf("capture payment before reminder for %s: %v",item.orderNo,err)
 			}
 		}
 		order, err := b.mall.OrderDetail(ctx,token,item.orderNo)
 		if err != nil { log.Printf("check order before reminder %s: %v",item.orderNo,err); continue }
+		lang := b.getLanguage(item.userID)
 		if order.Status != "pending_payment" {
 			_,_ = b.db.Exec("UPDATE purchase_sessions SET payment_reminder_stage=2 WHERE id=?",item.sessionID)
+			if item.lastStatus != order.Status {
+				message := fmt.Sprintf("%s\\n\\n%s: %s\\n%s: %s\\n%s: %s %s",localized(lang,"order_status_updated"),localized(lang,"order_number"),order.OrderNo,localized(lang,"order_status"),order.Status,localized(lang,"total_amount"),order.TotalAmount,order.Currency)
+				if order.Fulfillment != nil && order.Fulfillment.Payload != "" { message += "\\n\\n" + localized(lang,"delivery_content") + ":\\n" + order.Fulfillment.Payload }
+				markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:localized(lang,"order_details"),CallbackData:fmt.Sprintf("purchase:check:%d",item.sessionID)}}}}
+				if err := b.send(ctx,item.chatID,message,markup); err != nil { log.Printf("send order status notification for %s: %v",item.orderNo,err); continue }
+				_,_ = b.db.Exec("UPDATE purchase_sessions SET payment_last_status=? WHERE id=?",order.Status,item.sessionID)
+			}
 			continue
 		}
-		lang := b.getLanguage(item.userID)
+		if !expiryOK || now.Before(expires.Add(-10*time.Minute)) || item.stage >= 2 { continue }
 		message := localized(lang,"payment_reminder")
 		nextStage := 1
 		if !now.Before(expires) {
@@ -1469,7 +1477,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 	}
 	result,err:=b.mall.CreateOrderAndPay(ctx,b.getMallToken(userID),b.purchaseItems(session,product),channelID,true,b.purchaseManualFormData(session,product.ID))
 	if err!=nil{log.Printf("create product order: %v",err);b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"));return}
-	_,_=b.db.Exec("UPDATE purchase_sessions SET order_no=?,payment_id=?,payment_expires_at=?,payment_chat_id=?,payment_reminder_stage=0 WHERE id=? AND telegram_id=?",result.OrderNo,result.PaymentID,result.ExpiresAt,chatID,sessionID,userID)
+	_,_=b.db.Exec("UPDATE purchase_sessions SET order_no=?,payment_id=?,payment_expires_at=?,payment_chat_id=?,payment_reminder_stage=0,payment_last_status='pending_payment' WHERE id=? AND telegram_id=?",result.OrderNo,result.PaymentID,result.ExpiresAt,chatID,sessionID,userID)
 	if result.OrderNo==""{b.sendText(ctx,chatID,localized(lang,"order_create_failed"));return}
 	message:=fmt.Sprintf("%s\n\n%s: %s",localized(lang,"order_created"),localized(lang,"order_number"),result.OrderNo)
 	if result.OrderPaid{message+="\n"+localized(lang,"order_paid")}
