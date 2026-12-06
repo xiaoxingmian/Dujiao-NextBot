@@ -554,7 +554,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		b.sendHome(ctx, chatID, lang, q.From)
 	case q.Data == "menu:help":
 		b.answerCallback(ctx, q.ID, "")
-		b.sendText(ctx, chatID, localized(lang, "help"))
+		b.sendHelpCenter(ctx, chatID, lang)
 	case q.Data == "menu:affiliate":
 		b.answerCallback(ctx, q.ID, "")
 		b.sendAffiliate(ctx, chatID, lang, q.From.ID)
@@ -1747,6 +1747,115 @@ func normalizeCoverURL(raw string) (string, error) {
 	return base.ResolveReference(parsed).String(), nil
 }
 
+
+type configuredMenuItem struct {
+	Key string `json:"key"`
+	Enabled bool `json:"enabled"`
+	Order int `json:"order"`
+	Label map[string]string `json:"label"`
+	Action struct {
+		Type string `json:"type"`
+		Value string `json:"value"`
+	} `json:"action"`
+}
+
+func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
+	if b.channel != nil {
+		cfg, _ := b.channel.Snapshot()
+		if cfg.Enabled && len(cfg.Menu) > 0 {
+			var raw struct { Items []configuredMenuItem `json:"items"` }
+			if json.Unmarshal(cfg.Menu, &raw) == nil && len(raw.Items) > 0 {
+				sort.SliceStable(raw.Items, func(i, j int) bool { return raw.Items[i].Order < raw.Items[j].Order })
+				buttons := make([]InlineKeyboardButton, 0, len(raw.Items))
+				for _, item := range raw.Items {
+					if !item.Enabled { continue }
+					label := localizedChannelText(item.Label, lang, item.Key)
+					if label == "" { continue }
+					actionType := strings.ToLower(strings.TrimSpace(item.Action.Type))
+					value := strings.TrimSpace(item.Action.Value)
+					button := InlineKeyboardButton{Text: label}
+					switch actionType {
+					case "url", "web", "mini_app", "web_app":
+						if value == "" { continue }
+						button.URL = value
+					case "callback", "callback_data":
+						if value == "" { value = menuCallbackForKey(item.Key) }
+						if value == "" || len(value) > 64 { continue }
+						button.CallbackData = value
+				default:
+						value = menuCallbackForKey(item.Key)
+						if value == "" { continue }
+						button.CallbackData = value
+				}
+					buttons = append(buttons, button)
+				}
+				if len(buttons) > 0 {
+					rows := make([][]InlineKeyboardButton, 0, (len(buttons)+1)/2)
+					for i := 0; i < len(buttons); i += 2 {
+						row := []InlineKeyboardButton{buttons[i]}
+						if i+1 < len(buttons) { row = append(row, buttons[i+1]) }
+						rows = append(rows, row)
+					}
+					return ReplyMarkup{InlineKeyboard: rows}
+				}
+			}
+		}
+	}
+	return ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
+		{{Text: localized(lang, "products"), CallbackData: "menu:products"}, {Text: localized(lang, "orders"), CallbackData: "menu:orders"}},
+		{{Text: localized(lang, "wallet"), CallbackData: "menu:wallet"}, {Text: localized(lang, "affiliate"), CallbackData: "menu:affiliate"}},
+		{{Text: localized(lang, "giftcard"), CallbackData: "menu:giftcard"}, {Text: localized(lang, "language"), CallbackData: "menu:language"}},
+		{{Text: localized(lang, "help_button"), CallbackData: "menu:help"}, {Text: "Mini App", CallbackData: "menu:miniapp"}},
+	}}
+}
+
+func menuCallbackForKey(key string) string {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "products", "shop", "shopping", "start_shopping": return "menu:products"
+	case "orders", "my_orders": return "menu:orders"
+	case "wallet", "my_wallet": return "menu:wallet"
+	case "affiliate", "promotion": return "menu:affiliate"
+	case "giftcard", "gift_card": return "menu:giftcard"
+	case "language", "switch_language": return "menu:language"
+	case "help", "help_center": return "menu:help"
+	case "home", "index": return "menu:home"
+	default: return ""
+	}
+}
+
+func (b *Bot) sendHelpCenter(ctx context.Context, chatID int64, lang string) {
+	if b.channel != nil {
+		cfg, _ := b.channel.Snapshot()
+		if cfg.Enabled && cfg.Help.Enabled {
+			parts := []string{}
+			if title := strings.TrimSpace(cfg.Help.Title); title != "" { parts = append(parts, title) }
+			if intro := strings.TrimSpace(cfg.Help.Intro); intro != "" { parts = append(parts, intro) }
+			items := append([]struct {
+				Key string `json:"key"`; Enabled bool `json:"enabled"`; Order int `json:"order"`
+				Summary string `json:"summary"`; Title string `json:"title"`; Content string `json:"content"`; ShowSupportLink bool `json:"show_support_link"`
+			}(cfg.Help.Items), nil)
+			sort.SliceStable(items, func(i, j int) bool { return items[i].Order < items[j].Order })
+				for _, item := range items {
+					if !item.Enabled { continue }
+					heading := strings.TrimSpace(item.Title)
+					body := strings.TrimSpace(item.Content)
+					if heading != "" && body != "" { parts = append(parts, heading+"\n"+body) } else if body != "" { parts = append(parts, body) } else if heading != "" { parts = append(parts, heading) }
+				}
+			if hint := strings.TrimSpace(cfg.Help.CenterHint); hint != "" { parts = append(parts, hint) }
+			if hint := strings.TrimSpace(cfg.Help.SupportHint); hint != "" { parts = append(parts, hint) }
+			if len(parts) > 0 {
+				markup := ReplyMarkup{}
+				if strings.TrimSpace(cfg.Basic.SupportURL) != "" {
+					markup.InlineKeyboard = [][]InlineKeyboardButton{{{Text: localized(lang, "help_button"), URL: cfg.Basic.SupportURL}}}
+				}
+				b.send(ctx, chatID, strings.Join(parts, "\n\n"), markup)
+				return
+			}
+		}
+	}
+	b.sendText(ctx, chatID, localized(lang, "help"))
+}
+
 func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User) {
 	name := strings.TrimSpace(user.FirstName)
 	if name == "" { name = user.Username }
@@ -1808,12 +1917,7 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 		localized(lang, "completed_orders"), stats.CompletedOrders, localized(lang, "total_spent"), currency, stats.TotalSpent,
 		localized(lang, "choose_action"))
 	text = strings.ReplaceAll(text, "{name}", name)
-	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
-		{{Text: localized(lang, "products"), CallbackData: "menu:products"}, {Text: localized(lang, "orders"), CallbackData: "menu:orders"}},
-		{{Text: localized(lang, "wallet"), CallbackData: "menu:wallet"}, {Text: localized(lang, "affiliate"), CallbackData: "menu:affiliate"}},
-		{{Text: localized(lang, "giftcard"), CallbackData: "menu:giftcard"}, {Text: localized(lang, "language"), CallbackData: "menu:language"}},
-		{{Text: localized(lang, "help_button"), CallbackData: "menu:help"}, {Text: "Mini App", CallbackData: "menu:miniapp"}},
-	}}
+	markup := b.homeMenuMarkup(lang)
 	if cover := coverURL; cover != "" {
 		absoluteCover, err := normalizeCoverURL(cover)
 		if err != nil {
