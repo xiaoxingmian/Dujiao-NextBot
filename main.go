@@ -624,6 +624,25 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	case q.Data == "menu:recharge":
 		b.answerCallback(ctx, q.ID, "")
 		b.beginWalletRecharge(ctx, chatID, q.From.ID, lang)
+	case q.Data == "wallet:transactions":
+		b.answerCallback(ctx, q.ID, "")
+		b.sendWalletTransactions(ctx, chatID, q.From.ID, lang, 1)
+	case strings.HasPrefix(q.Data, "wallet:transactions:"):
+		b.answerCallback(ctx, q.ID, "")
+		page, err := strconv.Atoi(strings.TrimPrefix(q.Data, "wallet:transactions:"))
+		if err == nil && page > 0 { b.sendWalletTransactions(ctx, chatID, q.From.ID, lang, page) }
+	case strings.HasPrefix(q.Data, "recharge:amount:"):
+		b.answerCallback(ctx, q.ID, "")
+		amount := strings.TrimPrefix(q.Data, "recharge:amount:")
+		if _, err := strconv.ParseFloat(amount, 64); err == nil { b.setRechargeAmount(q.From.ID, amount); b.showRechargeChannels(ctx, chatID, q.From.ID, lang) }
+	case q.Data == "recharge:custom":
+		b.answerCallback(ctx, q.ID, "")
+		if !b.hasRechargeSession(q.From.ID) { _, _ = b.db.Exec("INSERT INTO recharge_sessions (telegram_id, amount) VALUES (?, '') ON CONFLICT(telegram_id) DO UPDATE SET amount=''", q.From.ID) } else { b.setRechargeAmount(q.From.ID, "") }
+		_ = b.send(ctx, chatID, "请输入充值金额（例如 50.00）：", ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:"↩️返回钱包", CallbackData:"recharge:cancel"}}}})
+	case q.Data == "recharge:wallet":
+		b.answerCallback(ctx, q.ID, "")
+		b.clearRechargeSession(q.From.ID)
+		b.sendWallet(ctx, chatID, lang, q.From)
 	case q.Data == "recharge:cancel":
 		b.answerCallback(ctx, q.ID, "")
 		b.clearRechargeSession(q.From.ID)
@@ -906,28 +925,56 @@ func (b *Bot) sendWallet(ctx context.Context, chatID int64, lang string, user Us
 			}
 		}
 	}
-	message := fmt.Sprintf("%s\n\n%s: %s%s\n%s: %s%s\n%s: %s%s",
-		localized(lang, "wallet_title"),
-		localized(lang, "balance"), currency, account.Balance,
-		localized(lang, "total_recharged"), currency, profile.TotalRecharged,
-		localized(lang, "total_spent"), currency, profile.TotalSpent)
+	_ = profile
+	message := fmt.Sprintf("💰 我的钱包\n\n余额: %s%s", currency, account.Balance)
 	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
-		{{Text: localized(lang, "recharge"), CallbackData: "menu:recharge"}},
-		{{Text: localized(lang, "giftcard"), CallbackData: "menu:giftcard"}},
-		{{Text: localized(lang, "back_home"), CallbackData: "menu:home"}},
+		{{Text: "💳充值", CallbackData: "menu:recharge"}},
+		{{Text: "📝查看交易记录", CallbackData: "wallet:transactions"}},
+		{{Text: "≪返回主菜单", CallbackData: "menu:home"}},
 	}}
 	_ = b.send(ctx, chatID, message, markup)
 }
 
+func (b *Bot) sendWalletTransactions(ctx context.Context, chatID, userID int64, lang string, page int) {
+	if b.mall == nil || b.getMallToken(userID) == "" { b.sendText(ctx, chatID, localized(lang, "orders_login_required")); return }
+	records, pagination, err := b.mall.WalletTransactions(ctx, b.getMallToken(userID), page, 10)
+	if err != nil { log.Printf("wallet transactions: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	var out strings.Builder
+	out.WriteString("📝 交易记录")
+	if len(records) == 0 { out.WriteString("\n\n暂无交易记录") } else {
+		for i, record := range records {
+			kind := record.Type
+			switch kind { case "recharge": kind="充值"; case "order_pay": kind="订单支付"; case "admin_refund": kind="退款"; case "admin_adjust": kind="余额调整"; case "gift_card": kind="礼品卡兑换" }
+			direction := record.Direction
+			if direction == "credit" { direction="收入" } else if direction == "debit" { direction="支出" }
+			out.WriteString(fmt.Sprintf("\n\n%d. %s\n类型: %s\n方向: %s\n金额: %s\n余额: %s\n时间: %s", i+1, record.Remark, kind, direction, record.Amount, record.BalanceAfter, record.CreatedAt))
+		}
+	}
+	rows := [][]InlineKeyboardButton{}
+	if pagination.TotalPage > page { rows=append(rows,[]InlineKeyboardButton{{Text:"下一页",CallbackData:fmt.Sprintf("wallet:transactions:%d",page+1)}}) }
+	rows=append(rows,[]InlineKeyboardButton{{Text:"↩️返回钱包",CallbackData:"menu:wallet"}},[]InlineKeyboardButton{{Text:"≪返回主菜单",CallbackData:"menu:home"}})
+	_ = b.send(ctx,chatID,out.String(),ReplyMarkup{InlineKeyboard:rows})
+}
+
 func (b *Bot) beginWalletRecharge(ctx context.Context, chatID, userID int64, lang string) {
 	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
-	if b.getMallToken(userID) == "" { b.sendText(ctx, chatID, localized(lang, "orders_login_required")); return }
+	token := b.getMallToken(userID)
+	if token == "" { b.sendText(ctx, chatID, localized(lang, "orders_login_required")); return }
+	account, err := b.mall.Wallet(ctx, token)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	_, _ = b.db.Exec("DELETE FROM gift_card_sessions WHERE telegram_id=?", userID)
-	_, err := b.db.Exec(`INSERT INTO recharge_sessions (telegram_id, amount) VALUES (?, '')
+	_, err = b.db.Exec(`INSERT INTO recharge_sessions (telegram_id, amount) VALUES (?, '')
 		ON CONFLICT(telegram_id) DO UPDATE SET amount='', created_at=CURRENT_TIMESTAMP`, userID)
 	if err != nil { log.Printf("create recharge session: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
-	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text: localized(lang, "cancel"), CallbackData: "recharge:cancel"}}}}
-	_ = b.send(ctx, chatID, localized(lang, "recharge_amount_prompt"), markup)
+	currency := envOr("CURRENCY_SYMBOL", "¥")
+	message := fmt.Sprintf("💳 钱包充值\n\n余额: %s%s\n请选择充值金额：", currency, account.Balance)
+	rows := [][]InlineKeyboardButton{
+		{{Text:"￥10",CallbackData:"recharge:amount:10.00"},{Text:"￥20",CallbackData:"recharge:amount:20.00"},{Text:"￥50",CallbackData:"recharge:amount:50.00"}},
+		{{Text:"￥100",CallbackData:"recharge:amount:100.00"},{Text:"￥200",CallbackData:"recharge:amount:200.00"},{Text:"￥500",CallbackData:"recharge:amount:500.00"}},
+		{{Text:"✏️自定义金额",CallbackData:"recharge:custom"}},
+		{{Text:"↩️返回钱包",CallbackData:"recharge:cancel"}},
+	}
+	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard:rows})
 }
 
 func (b *Bot) hasRechargeSession(userID int64) bool {
@@ -950,11 +997,19 @@ func (b *Bot) clearRechargeSession(userID int64) {
 }
 
 func (b *Bot) showRechargeChannels(ctx context.Context, chatID, userID int64, lang string) {
-	amount := b.getRechargeAmount(userID)
-	if amount == "" { b.sendText(ctx, chatID, localized(lang, "recharge_amount_prompt")); return }
-	if _, err := strconv.ParseFloat(amount, 64); err != nil {
-		b.sendText(ctx, chatID, localized(lang, "recharge_invalid_amount")); return
+	amount := strings.TrimSpace(b.getRechargeAmount(userID))
+	value, parseErr := strconv.ParseFloat(amount, 64)
+	if amount == "" || parseErr != nil || value <= 0 {
+		b.sendText(ctx, chatID, "金额格式不正确，请输入大于 0 的金额（最多两位小数）。")
+		return
 	}
+	parts := strings.Split(amount, ".")
+	if len(parts) > 2 || (len(parts) == 2 && len(parts[1]) > 2) {
+		b.sendText(ctx, chatID, "金额最多只能保留两位小数，请重新输入。")
+		return
+	}
+	amount = fmt.Sprintf("%.2f", value)
+	b.setRechargeAmount(userID, amount)
 	channels, err := b.mall.WalletPaymentChannels(ctx, b.getMallToken(userID), amount)
 	if err != nil { log.Printf("wallet payment channels: %v", err); b.sendText(ctx, chatID, localized(lang, "recharge_no_channels")); return }
 	if len(channels) == 0 { b.sendText(ctx, chatID, localized(lang, "recharge_no_channels")); return }
@@ -965,8 +1020,9 @@ func (b *Bot) showRechargeChannels(ctx context.Context, chatID, userID int64, la
 		if name == "" { name = channel.ProviderType + " / " + channel.ChannelType }
 		rows = append(rows, []InlineKeyboardButton{{Text: name, CallbackData: fmt.Sprintf("recharge:channel:%d", channel.ID)}})
 	}
-	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "cancel"), CallbackData: "recharge:cancel"}})
-	_ = b.send(ctx, chatID, fmt.Sprintf("%s: %s", localized(lang, "recharge_choose_channel"), amount), ReplyMarkup{InlineKeyboard: rows})
+	rows = append(rows, []InlineKeyboardButton{{Text:"↩️返回钱包",CallbackData:"recharge:cancel"}})
+	message := fmt.Sprintf("💳 钱包充值\n\n充值金额: ￥%s\n请选择支付方式：", amount)
+	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
 }
 
 func (b *Bot) createWalletRecharge(ctx context.Context, chatID, userID int64, lang string, channelID uint) {
