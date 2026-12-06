@@ -313,6 +313,11 @@ go build ./...
 
 本项目为独立社区实现，与 Dujiao-Next 官方付费 Telegram Bot 产品无隶属或授权关系。使用者需自行确认商城 API、支付服务及相关业务流程符合适用法律和服务条款。
 
-## 许可证
+## 📄 许可证
 
-请参阅仓库中的 LICENSE 文件（如有）。
+本项目采用 **GNU 通用公共许可证第 3 版（GNU GPL v3.0，SPDX 标识：GPL-3.0-only）** 发布。
+
+你可以依据 GPL-3.0 的条款使用、复制、修改和再分发本项目；分发本项目或其修改版本时，必须遵守 GPL-3.0 的要求，包括保留版权与许可证声明，并按许可证要求提供对应源代码。许可证完整条款请查看仓库根目录的 [LICENSE](./LICENSE) 文件。
+
+- [GNU GPL v3.0 官方英文文本](https://www.gnu.org/licenses/gpl-3.0.html)
+- [GPL v3.0 许可证说明](https://www.gnu.org/licenses/gpl-3.0-faq.html)
