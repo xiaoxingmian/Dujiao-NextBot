@@ -1,0 +1,13 @@
+services:
+  dujiao-next-bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dujiao-next-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_PATH: /app/data/bot.db
+    volumes:
+      - ./data:/app/data
