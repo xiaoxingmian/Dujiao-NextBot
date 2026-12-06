@@ -1482,12 +1482,13 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, us
 	products, pagination, err := b.mall.Products(ctx, page, 5, categoryID, "", b.getMallToken(userID))
 	if err != nil { log.Printf("load products: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	if len(products) == 0 { b.sendText(ctx, chatID, localized(lang, "no_products")); return }
+	profile,_:=b.mall.Me(ctx,b.getMallToken(userID))
 	currency := envOr("CURRENCY_SYMBOL", "¥")
 	rows := make([][]InlineKeyboardButton, 0, len(products)+2)
 	for _, product := range products {
 		title := localizedValue(product.Title, lang)
 		if title == "" { title = product.Slug }
-		price := lowestProductPrice(product)
+		price := lowestProductPrice(product,profile.MemberLevelID)
 		label := fmt.Sprintf("%s - %s%s💳起 📦 库存:%s", title, currency, price, productStockDisplay(product,nil))
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: "products:item:" + product.Slug}})
 	}
@@ -1505,20 +1506,39 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, us
 	_ = b.send(ctx, chatID, messageText, markup)
 }
 
-func lowestProductPrice(product MallProduct) string {
+func memberPrice(product MallProduct, skuID uint, memberLevelID int64) string {
+	if memberLevelID<=0 { return "" }
+	for _, price := range product.MemberPrices {
+		if price.MemberLevelID==memberLevelID && price.SKUID==skuID && strings.TrimSpace(price.PriceAmount)!="" { return price.PriceAmount }
+	}
+	return ""
+}
+func effectiveProductPrice(product MallProduct, memberLevelID int64) string {
+	if value:=memberPrice(product,0,memberLevelID);value!="" { return value }
+	if strings.TrimSpace(product.PromotionPriceAmount)!="" { return product.PromotionPriceAmount }
+	return strings.TrimSpace(product.PriceAmount)
+}
+func effectiveSKUPriceForMember(product MallProduct, sku MallSKU, memberLevelID int64) string {
+	if strings.TrimSpace(sku.MemberPriceAmount)!="" { return sku.MemberPriceAmount }
+	if value:=memberPrice(product,sku.ID,memberLevelID);value!="" { return value }
+	if value:=memberPrice(product,0,memberLevelID);value!="" { return value }
+	if strings.TrimSpace(sku.PromotionPriceAmount)!="" { return sku.PromotionPriceAmount }
+	return sku.PriceAmount
+}
+func lowestProductPrice(product MallProduct, memberLevelIDs ...int64) string {
+	memberLevelID:=int64(0);if len(memberLevelIDs)>0{memberLevelID=memberLevelIDs[0]}
 	lowest := ""
 	lowestValue := 0.0
 	found := false
 	for _, sku := range product.SKUs {
 		if !sku.IsActive || sku.IsSoldOut { continue }
-		candidate := effectiveSKUPrice(sku)
+		candidate := effectiveSKUPriceForMember(product,sku,memberLevelID)
 		value, err := strconv.ParseFloat(candidate, 64)
 		if err != nil { continue }
 		if !found || value < lowestValue { lowest, lowestValue, found = candidate, value, true }
 	}
 	if found { return lowest }
-	if strings.TrimSpace(product.PromotionPriceAmount)!="" { return product.PromotionPriceAmount }
-	return strings.TrimSpace(product.PriceAmount)
+	return effectiveProductPrice(product,memberLevelID)
 }
 func effectiveSKUPrice(sku MallSKU) string {
 	if strings.TrimSpace(sku.MemberPriceAmount)!="" { return sku.MemberPriceAmount }
@@ -1571,6 +1591,7 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, 
 	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
 	product, err := b.mall.Product(ctx, slug, b.getMallToken(userID))
 	if err != nil { log.Printf("load product detail: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	profile,_:=b.mall.Me(ctx,b.getMallToken(userID))
 	title := localizedValue(product.Title, lang)
 	description := localizedValue(product.Description, lang)
 	if description == "" { description = localizedValue(product.Content, lang) }
@@ -1582,12 +1603,12 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, 
 		for _, sku := range product.SKUs {
 			if !sku.IsActive || sku.IsSoldOut { continue }
 			spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
-				label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPrice(sku), productStockDisplay(product,&sku))
+				label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPriceForMember(product,sku,profile.MemberLevelID), productStockDisplay(product,&sku))
 			if len(label) > 60 { label = label[:57] + "..." }
 			if sessionErr == nil { rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}}) }
 		}
 	} else if !product.IsSoldOut && sessionErr == nil {
-		rows = append(rows, []InlineKeyboardButton{{Text: fmt.Sprintf("立即购买 · %s%s", currency, product.PriceAmount), CallbackData: fmt.Sprintf("buy:%d", sessionID)}})
+		rows = append(rows, []InlineKeyboardButton{{Text: fmt.Sprintf("立即购买 · %s%s", currency, effectiveProductPrice(product,profile.MemberLevelID)), CallbackData: fmt.Sprintf("buy:%d", sessionID)}})
 	}
 	rows = append(rows, []InlineKeyboardButton{{Text: "≪ 返回列表", CallbackData: fmt.Sprintf("products:category:%d", product.CategoryID)}})
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
@@ -1639,7 +1660,7 @@ func (b *Bot) sendSKUChoices(ctx context.Context, chatID int64, lang string, use
 		if !sku.IsActive || sku.IsSoldOut { continue }
 		spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
 		skuStock := productAvailableStock(product, &sku)
-			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPrice(sku), productStockDisplay(product,&sku))
+			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPriceForMember(product,sku,profile.MemberLevelID), productStockDisplay(product,&sku))
 		if len(label) > 60 { label = label[:57] + "..." }
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}})
 	}
@@ -1665,12 +1686,12 @@ func (b *Bot) showPurchaseQuantity(ctx context.Context, chatID int64, lang strin
 	if len(product.SKUs)>0 { if sku,ok:=selectedSKU(product,session.SKUID);ok { stock=productAvailableStock(product,&sku) } }
 	if stock==0 || (stock>0 && stock<minQty) { b.sendText(ctx,chatID,localized(lang,"sold_out"));return }
 	if stock>0 && maxQty>stock { maxQty=stock }; if maxQty<minQty { b.sendText(ctx,chatID,localized(lang,"sold_out"));return }
-	price := lowestProductPrice(product)
+	price := lowestProductPrice(product,profile.MemberLevelID)
 	spec := "DEFAULT"
 	if len(product.SKUs) > 0 {
 		sku, ok := selectedSKU(product, session.SKUID)
 		if !ok || !sku.IsActive || sku.IsSoldOut { b.sendSKUChoices(ctx, chatID, lang, userID, sessionID, product); return }
-		price = effectiveSKUPrice(sku)
+		price = effectiveSKUPriceForMember(product,sku,profile.MemberLevelID)
 		spec = formatSKUSpec(sku)
 	}
 	if session.Quantity < minQty { session.Quantity = minQty }; if session.Quantity > maxQty { session.Quantity = maxQty }
