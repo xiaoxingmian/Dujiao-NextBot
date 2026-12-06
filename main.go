@@ -1551,6 +1551,13 @@ func stockDisplay(stock int) string { if stock < 0 { return "不限" }; return s
 func stockStatusDisplay(status string) string {
 	switch status { case "unlimited": return "不限"; case "in_stock": return "有货"; case "low_stock": return "库存紧张"; case "out_of_stock": return "售罄"; default: return "有货" }
 }
+func stockRangeDisplay(display string, minValue,maxValue *int) string {
+	if strings.HasPrefix(display,"range_") {
+		if minValue!=nil && maxValue!=nil && *maxValue>=*minValue { return fmt.Sprintf("%d-%d",*minValue,*maxValue) }
+		if minValue!=nil { return fmt.Sprintf("%d+",*minValue) }
+	}
+	return ""
+}
 func productStockDisplay(product MallProduct, sku *MallSKU) string {
 	mode, display := product.StockDisplayMode, strings.TrimSpace(product.StockDisplay)
 	minValue,maxValue := product.StockRangeMin,product.StockRangeMax
@@ -1561,12 +1568,10 @@ func productStockDisplay(product MallProduct, sku *MallSKU) string {
 		if sku.StockRangeMin!=nil { minValue=sku.StockRangeMin }; if sku.StockRangeMax!=nil { maxValue=sku.StockRangeMax }
 		hidden = hidden || sku.StockQuantityHidden
 	}
-	if display!="" { return display }
-	if hidden || (mode!="" && mode!="exact") {
-		if minValue!=nil && maxValue!=nil { return fmt.Sprintf("%d-%d",*minValue,*maxValue) }
-		if minValue!=nil { return fmt.Sprintf("%d+",*minValue) }
-		return stockStatusDisplay(product.StockStatus)
-	}
+	if value:=stockRangeDisplay(display,minValue,maxValue);value!="" { return value }
+	status:=product.StockStatus
+	if sku!=nil && strings.TrimSpace(sku.StockStatus)!="" { status=sku.StockStatus }
+	if display=="hidden" || hidden || (mode!="" && mode!="exact") { return stockStatusDisplay(status) }
 	if sku!=nil { return stockDisplay(productAvailableStock(product,sku)) }
 	return stockDisplay(productAvailableStock(product,nil))
 }
@@ -1576,10 +1581,14 @@ func productAvailableStock(product MallProduct, sku *MallSKU) int {
 	if sku != nil {
 		switch product.FulfillmentType {
 		case "manual":
-			if sku.ManualStockTotal < 0 { return -1 }
-			n:=sku.ManualStockTotal-sku.ManualStockSold; if n<0{return 0};return n
+			if product.StockQuantityHidden || sku.StockQuantityHidden || product.StockDisplayMode!="exact" || sku.StockDisplayMode!="exact" { if sku.StockStatus=="out_of_stock" { return 0 }; return -1 }
+			if sku.ManualStockTotal < 0 { return -1 }; return sku.ManualStockTotal
 		case "auto":
-			if sku.UpstreamStock < 0 { return -1 }; if sku.UpstreamStock > 0{return sku.UpstreamStock};return sku.AutoStockAvailable
+			if product.StockQuantityHidden || sku.StockQuantityHidden || product.StockDisplayMode!="exact" || sku.StockDisplayMode!="exact" { if sku.StockStatus=="out_of_stock" { return 0 }; return -1 }
+			if sku.AutoStockAvailable < 0 { return -1 }; return sku.AutoStockAvailable
+		case "upstream":
+			if product.StockQuantityHidden || sku.StockQuantityHidden || product.StockDisplayMode!="exact" || sku.StockDisplayMode!="exact" { if sku.StockStatus=="out_of_stock" { return 0 }; return -1 }
+			if sku.UpstreamStock < 0 { return -1 }; return sku.UpstreamStock
 		}
 	}
 	switch product.FulfillmentType {
