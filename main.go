@@ -253,7 +253,7 @@ func (b *Bot) processPaymentReminders(ctx context.Context) {
 	if b.mall == nil { return }
 	rows, err := b.db.Query(`SELECT id,telegram_id,payment_chat_id,order_no,payment_id,payment_expires_at,payment_reminder_stage,payment_last_status
 		FROM purchase_sessions
-		WHERE order_no<>'' AND payment_chat_id<>0`)
+		WHERE order_no<>'' AND payment_chat_id<>0 AND payment_last_status NOT IN ('completed','canceled')`)
 	if err != nil { log.Printf("load payment reminders: %v", err); return }
 	candidates := []paymentReminderCandidate{}
 	for rows.Next() {
