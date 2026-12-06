@@ -56,6 +56,9 @@ type ChannelBotConfig struct {
 	Enabled bool `json:"enabled"`
 	DefaultLocale string `json:"default_locale"`
 	ConfigVersion int `json:"config_version"`
+	TelegramAuth struct {
+		MiniAppURL string `json:"mini_app_url"`
+	} `json:"telegram_auth"`
 	Basic struct {
 		DisplayName string `json:"display_name"`
 		Description map[string]string `json:"description"`
