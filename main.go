@@ -2138,13 +2138,16 @@ func (b *Bot) retryProductPayment(ctx context.Context, chatID int64, lang string
 		_, _ = b.db.Exec("UPDATE purchase_sessions SET payment_id=?,payment_expires_at=?,payment_chat_id=?,payment_reminder_stage=0,payment_last_status='pending_payment' WHERE id=? AND telegram_id=?", launch.PaymentID, launch.ExpiresAt, chatID, sessionID, userID)
 	}
 	message := localized(lang, "retry_payment_created")
-	if launch.PayURL != "" { message += "\n" + localized(lang, "payment_link") + ": " + launch.PayURL }
-	if launch.QRCode != "" { message += "\n" + localized(lang, "payment_qr") + ": " + launch.QRCode }
+	if launch.WalletAddress!="" { message += "\n"+localized(lang,"wallet_address")+": "+launch.WalletAddress }
+	if launch.ChainAmount!="" { message += "\n"+localized(lang,"chain_amount")+": "+launch.ChainAmount }
+	if launch.Chain!="" { message += "\nChain: "+launch.Chain }
 	if launch.ExpiresAt != "" { message += "\n" + localized(lang, "payment_expires_at") + ": " + launch.ExpiresAt }
 	rows := [][]InlineKeyboardButton{}
 	if launch.PayURL != "" { rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "open_payment"), URL: launch.PayURL}}) }
 	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "check_payment"), CallbackData: fmt.Sprintf("purchase:check:%d", sessionID)}})
-	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
+	var messageID int
+	if launch.QRCode!="" { messageID,_=b.sendPaymentQR(ctx,chatID,launch.QRCode,message,ReplyMarkup{InlineKeyboard:rows}) } else { messageID,_=b.sendTracked(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows}) }
+	if messageID>0 { _,_=b.db.Exec("UPDATE purchase_sessions SET payment_message_id=? WHERE id=? AND telegram_id=?",messageID,sessionID,userID) }
 }
 
 type UserStats struct {
