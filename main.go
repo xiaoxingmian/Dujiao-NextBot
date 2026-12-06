@@ -520,11 +520,14 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 
 func (b *Bot) sendLanguagePicker(ctx context.Context, chatID int64) {
 	text := "🌐 请选择您的语言 / Please select your language:"
-	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{
-		{Text: "🇨🇳 简体中文", CallbackData: "lang:zh-CN"},
-		{Text: "🇹🇼 繁體中文", CallbackData: "lang:zh-TW"},
-		{Text: "🇺🇸 English", CallbackData: "lang:en-US"},
-	}}}
+	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
+		{
+			{Text: "🇨🇳简体中文", CallbackData: "lang:zh-CN"},
+			{Text: "🇭🇰繁體中文", CallbackData: "lang:zh-TW"},
+			{Text: "🇺🇸English", CallbackData: "lang:en-US"},
+		},
+		{{Text: "≪返回主菜单", CallbackData: "help:home"}},
+	}}
 	if err := b.send(ctx, chatID, text, markup); err != nil {
 		log.Printf("send language picker: %v", err)
 	}
