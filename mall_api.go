@@ -136,6 +136,16 @@ type MallWalletAccount struct {
 	Balance string `json:"balance"`
 }
 
+type MallWalletTransaction struct {
+	ID int64 `json:"id"`
+	Type string `json:"type"`
+	Direction string `json:"direction"`
+	Amount string `json:"amount"`
+	BalanceAfter string `json:"balance_after"`
+	Remark string `json:"remark"`
+	CreatedAt string `json:"created_at"`
+}
+
 type MallGiftCardRedeemResult struct {
 	GiftCard struct {
 		Code string `json:"code"`
@@ -370,6 +380,16 @@ func (c *MallClient) Wallet(ctx context.Context, token string) (MallWalletAccoun
 	err := c.request(ctx, http.MethodGet, "/wallet", nil, token, nil, &response)
 	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
 	return response.Data, err
+}
+
+func (c *MallClient) WalletTransactions(ctx context.Context, token string, page, pageSize int) ([]MallWalletTransaction, Pagination, error) {
+	query := url.Values{"page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(pageSize)}}
+	var response APIEnvelope[[]MallWalletTransaction]
+	err := c.request(ctx, http.MethodGet, "/wallet/transactions", query, token, nil, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	pagination := Pagination{}
+	if response.Pagination != nil { pagination = *response.Pagination }
+	return response.Data, pagination, err
 }
 
 func (c *MallClient) WalletPaymentChannels(ctx context.Context, token, amount string) ([]MallPaymentChannel, error) {
