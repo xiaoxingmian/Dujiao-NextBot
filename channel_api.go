@@ -45,7 +45,8 @@ func (c *ChannelClient) request(ctx context.Context, method, path string, payloa
 	if payload != nil { body, err = json.Marshal(payload); if err != nil { return nil, err } }
 	ts := strconv.FormatInt(time.Now().Unix(), 10)
 	sum := md5.Sum(body)
-	signText := method+"\n"+path+"\n"+ts+"\n"+hex.EncodeToString(sum[:])
+	requestPath := "/api/v1/channel"+path
+	signText := method+"\n"+requestPath+"\n"+ts+"\n"+hex.EncodeToString(sum[:])
 	mac := hmac.New(sha256.New, []byte(c.secret)); _, _ = mac.Write([]byte(signText))
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/api/v1/channel"+path, bytes.NewReader(body))
 	if err != nil { return nil, err }
