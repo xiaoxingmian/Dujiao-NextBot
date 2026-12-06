@@ -1489,7 +1489,7 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, us
 		if title == "" { title = product.Slug }
 		price := lowestProductPrice(product)
 		stock := productAvailableStock(product, nil)
-		label := fmt.Sprintf("%s - %s%s💳起 📦 库存:%d", title, currency, price, stock)
+		label := fmt.Sprintf("%s - %s%s💳起 📦 库存:%s", title, currency, price, productStockDisplay(product,nil))
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: "products:item:" + product.Slug}})
 	}
 	nav := []InlineKeyboardButton{}
@@ -1527,6 +1527,28 @@ func effectiveSKUPrice(sku MallSKU) string {
 	return sku.PriceAmount
 }
 func stockDisplay(stock int) string { if stock < 0 { return "不限" }; return strconv.Itoa(stock) }
+func stockStatusDisplay(status string) string {
+	switch status { case "unlimited": return "不限"; case "in_stock": return "有货"; case "low_stock": return "库存紧张"; case "out_of_stock": return "售罄"; default: return "有货" }
+}
+func productStockDisplay(product MallProduct, sku *MallSKU) string {
+	mode, display := product.StockDisplayMode, strings.TrimSpace(product.StockDisplay)
+	minValue,maxValue := product.StockRangeMin,product.StockRangeMax
+	hidden := product.StockQuantityHidden
+	if sku!=nil {
+		if strings.TrimSpace(sku.StockDisplayMode)!="" { mode=sku.StockDisplayMode }
+		if strings.TrimSpace(sku.StockDisplay)!="" { display=strings.TrimSpace(sku.StockDisplay) }
+		if sku.StockRangeMin!=nil { minValue=sku.StockRangeMin }; if sku.StockRangeMax!=nil { maxValue=sku.StockRangeMax }
+		hidden = hidden || sku.StockQuantityHidden
+	}
+	if display!="" { return display }
+	if hidden || (mode!="" && mode!="exact") {
+		if minValue!=nil && maxValue!=nil { return fmt.Sprintf("%d-%d",*minValue,*maxValue) }
+		if minValue!=nil { return fmt.Sprintf("%d+",*minValue) }
+		return stockStatusDisplay(product.StockStatus)
+	}
+	if sku!=nil { return stockDisplay(productAvailableStock(product,sku)) }
+	return stockDisplay(productAvailableStock(product,nil))
+}
 func productAvailableStock(product MallProduct, sku *MallSKU) int {
 	if product.IsSoldOut { return 0 }
 	if product.StockStatus=="unlimited" { return -1 }
@@ -1563,7 +1585,7 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, 
 			if !sku.IsActive || sku.IsSoldOut { continue }
 			spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
 			skuStock := productAvailableStock(product, &sku)
-			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPrice(sku), stockDisplay(skuStock))
+			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPrice(sku), productStockDisplay(product,&sku))
 			if len(label) > 60 { label = label[:57] + "..." }
 			if sessionErr == nil { rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}}) }
 		}
@@ -1620,7 +1642,7 @@ func (b *Bot) sendSKUChoices(ctx context.Context, chatID int64, lang string, use
 		if !sku.IsActive || sku.IsSoldOut { continue }
 		spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
 		skuStock := productAvailableStock(product, &sku)
-			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPrice(sku), stockDisplay(skuStock))
+			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPrice(sku), productStockDisplay(product,&sku))
 		if len(label) > 60 { label = label[:57] + "..." }
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}})
 	}
