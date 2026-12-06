@@ -248,6 +248,7 @@ func (b *Bot) runPaymentReminders(ctx context.Context) {
 }
 
 func (b *Bot) processPaymentReminders(ctx context.Context) {
+	if b.mall == nil { return }
 	rows, err := b.db.Query(`SELECT id,telegram_id,payment_chat_id,order_no,payment_id,payment_expires_at,payment_reminder_stage
 		FROM purchase_sessions
 		WHERE order_no<>'' AND payment_chat_id<>0 AND payment_expires_at<>'' AND payment_reminder_stage<2`)
