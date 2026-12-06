@@ -1187,6 +1187,34 @@ func manualStringSlice(value any) []string {
 	return result
 }
 
+func compileManualRegex(raw string) (*regexp.Regexp, error) {
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "/") {
+		last := -1
+		for i := len(raw)-1; i > 0; i-- {
+			if raw[i] != '/' { continue }
+			slashes := 0
+			for j := i-1; j >= 0 && raw[j] == '\\\\'; j-- { slashes++ }
+			if slashes%2 == 0 { last = i; break }
+		}
+		if last > 0 {
+			pattern, flags := raw[1:last], raw[last+1:]
+			prefix := ""
+			for _, flag := range flags {
+				switch flag {
+				case 'i': prefix += "(?i)"
+				case 'm': prefix += "(?m)"
+				case 's': prefix += "(?s)"
+				case 'g', 'u', 'y':
+				default: return nil, fmt.Errorf("unsupported regex flag")
+				}
+			}
+			return regexp.Compile(prefix + pattern)
+		}
+	}
+	return regexp.Compile(raw)
+}
+
 func validateManualFieldValue(field ManualFormField, value string) bool {
 	value = strings.TrimSpace(value)
 	if value == "" { return !field.Required }
@@ -1208,7 +1236,7 @@ func validateManualFieldValue(field ManualFormField, value string) bool {
 		if !valid { return false }
 	}
 	if field.Regex != "" {
-		re, err := regexp.Compile(field.Regex)
+		re, err := compileManualRegex(field.Regex)
 		if err != nil || !re.MatchString(value) { return false }
 	}
 	return true
