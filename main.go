@@ -1760,64 +1760,64 @@ type configuredMenuItem struct {
 }
 
 func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
-	buttons := make([]InlineKeyboardButton, 0, 12)
-	seenCallbacks := map[string]bool{}
-	seenKeys := map[string]bool{}
-
-	// First render the menu configured in the Dujiao-Next admin panel.
-	if b.channel != nil {
-		cfg, _ := b.channel.Snapshot()
-		if cfg.Enabled && len(cfg.Menu) > 0 {
-			var raw struct { Items []configuredMenuItem `json:"items"` }
-			if json.Unmarshal(cfg.Menu, &raw) == nil {
-				sort.SliceStable(raw.Items, func(i, j int) bool { return raw.Items[i].Order < raw.Items[j].Order })
-				for _, item := range raw.Items {
-					if !item.Enabled { continue }
-					key := strings.ToLower(strings.TrimSpace(item.Key))
-					label := localizedChannelText(item.Label, lang, item.Key)
-					if label == "" { continue }
-					actionType := strings.ToLower(strings.TrimSpace(item.Action.Type))
-					value := strings.TrimSpace(item.Action.Value)
-					button := InlineKeyboardButton{Text: label}
-					switch actionType {
-					case "url", "web", "mini_app", "web_app":
-						if value == "" { continue }
-						button.URL = value
-					case "callback", "callback_data":
-						if value == "" { value = menuCallbackForKey(item.Key) }
-						if value == "" || len(value) > 64 { continue }
-						button.CallbackData = value
-					default:
-						value = menuCallbackForKey(item.Key)
-						if value == "" { continue }
-						button.CallbackData = value
-					}
-					buttons = append(buttons, button)
-					seenKeys[key] = true
-					if button.CallbackData != "" { seenCallbacks[button.CallbackData] = true }
-				}
+	// The admin panel is the source of truth. Do not append local fallback
+	// buttons when the backend menu is empty or omits an item.
+	if b.channel == nil {
+		return ReplyMarkup{}
+	}
+	cfg, _ := b.channel.Snapshot()
+	if !cfg.Enabled || len(cfg.Menu) == 0 {
+		return ReplyMarkup{}
+	}
+	var raw struct {
+		Items []configuredMenuItem `json:"items"`
+	}
+	if err := json.Unmarshal(cfg.Menu, &raw); err != nil {
+		log.Printf("parse admin menu config: %v", err)
+		return ReplyMarkup{}
+	}
+	sort.SliceStable(raw.Items, func(i, j int) bool { return raw.Items[i].Order < raw.Items[j].Order })
+	buttons := make([]InlineKeyboardButton, 0, len(raw.Items))
+	for _, item := range raw.Items {
+		if !item.Enabled {
+			continue
+		}
+		label := localizedChannelText(item.Label, lang, "")
+		if label == "" {
+			continue
+		}
+		actionType := strings.ToLower(strings.TrimSpace(item.Action.Type))
+		value := strings.TrimSpace(item.Action.Value)
+		button := InlineKeyboardButton{Text: label}
+		switch actionType {
+		case "url", "web", "mini_app", "web_app":
+			if value == "" {
+				continue
 			}
+			button.URL = value
+		case "callback", "callback_data":
+			if value == "" {
+				value = menuCallbackForKey(item.Key)
+			}
+			if value == "" || len(value) > 64 {
+				continue
+			}
+			button.CallbackData = value
+		default:
+			value = menuCallbackForKey(item.Key)
+			if value == "" {
+				continue
+			}
+			button.CallbackData = value
 		}
+		buttons = append(buttons, button)
 	}
-
-	// Keep essential navigation available even when the admin menu omits an item.
-	if !seenCallbacks["menu:products"] {
-		buttons = append(buttons, InlineKeyboardButton{Text: localized(lang, "products"), CallbackData: "menu:products"})
-	}
-	if !seenCallbacks["menu:help"] {
-		buttons = append(buttons, InlineKeyboardButton{Text: localized(lang, "help_button"), CallbackData: "menu:help"})
-	}
-	// A Mini App entry is a Telegram in-app web link to the configured mall URL.
-	if !seenKeys["miniapp"] && !seenKeys["mini_app"] && !seenKeys["webapp"] && !seenKeys["web_app"] {
-		if mallURL := strings.TrimSpace(os.Getenv("MALL_BASE_URL")); mallURL != "" {
-			buttons = append(buttons, InlineKeyboardButton{Text: "Mini App", URL: strings.TrimRight(mallURL, "/")})
-		}
-	}
-
 	rows := make([][]InlineKeyboardButton, 0, (len(buttons)+1)/2)
 	for i := 0; i < len(buttons); i += 2 {
 		row := []InlineKeyboardButton{buttons[i]}
-		if i+1 < len(buttons) { row = append(row, buttons[i+1]) }
+		if i+1 < len(buttons) {
+			row = append(row, buttons[i+1])
+		}
 		rows = append(rows, row)
 	}
 	return ReplyMarkup{InlineKeyboard: rows}
