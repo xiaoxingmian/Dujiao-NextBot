@@ -1581,7 +1581,7 @@ func (b *Bot) retryProductPayment(ctx context.Context, chatID int64, lang string
 		return
 	}
 	if launch.PaymentID > 0 {
-		_, _ = b.db.Exec("UPDATE purchase_sessions SET payment_id=?,payment_expires_at=?,payment_chat_id=?,payment_reminder_stage=0 WHERE id=? AND telegram_id=?", launch.PaymentID, launch.ExpiresAt, chatID, sessionID, userID)
+		_, _ = b.db.Exec("UPDATE purchase_sessions SET payment_id=?,payment_expires_at=?,payment_chat_id=?,payment_reminder_stage=0,payment_last_status='pending_payment' WHERE id=? AND telegram_id=?", launch.PaymentID, launch.ExpiresAt, chatID, sessionID, userID)
 	}
 	message := localized(lang, "retry_payment_created")
 	if launch.PayURL != "" { message += "\n" + localized(lang, "payment_link") + ": " + launch.PayURL }
