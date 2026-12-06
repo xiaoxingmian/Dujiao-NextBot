@@ -64,9 +64,14 @@ type CallbackQuery struct {
 }
 
 type InlineKeyboardButton struct {
-	Text         string `json:"text"`
-	CallbackData string `json:"callback_data,omitempty"`
-	URL string `json:"url,omitempty"`
+	Text         string       `json:"text"`
+	CallbackData string       `json:"callback_data,omitempty"`
+	URL          string       `json:"url,omitempty"`
+	WebApp       *WebAppInfo  `json:"web_app,omitempty"`
+}
+
+type WebAppInfo struct {
+	URL string `json:"url"`
 }
 
 type ReplyMarkup struct {
@@ -1760,13 +1765,13 @@ type configuredMenuItem struct {
 }
 
 func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
-	// The admin panel is the source of truth. Do not append local fallback
-	// buttons when the backend menu is empty or omits an item.
+	// The backend menu is the sole source of truth. Never add local fallback buttons.
 	if b.channel == nil {
 		return ReplyMarkup{}
 	}
 	cfg, _ := b.channel.Snapshot()
 	if !cfg.Enabled || len(cfg.Menu) == 0 {
+		log.Printf("admin menu unavailable: channel_enabled=%t menu_empty=%t", cfg.Enabled, len(cfg.Menu) == 0)
 		return ReplyMarkup{}
 	}
 	var raw struct {
@@ -1784,34 +1789,38 @@ func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
 		}
 		label := localizedChannelText(item.Label, lang, "")
 		if label == "" {
+			log.Printf("skip admin menu item key=%q: no label for locale %s", item.Key, lang)
 			continue
 		}
 		actionType := strings.ToLower(strings.TrimSpace(item.Action.Type))
 		value := strings.TrimSpace(item.Action.Value)
 		button := InlineKeyboardButton{Text: label}
 		switch actionType {
-		case "url", "web", "mini_app", "web_app":
-			if value == "" {
-				continue
-			}
+		case "url", "web", "link":
+			if value == "" { log.Printf("skip admin menu item key=%q: empty URL", item.Key); continue }
 			button.URL = value
-		case "callback", "callback_data":
-			if value == "" {
-				value = menuCallbackForKey(item.Key)
-			}
+		case "mini_app", "miniapp", "web_app", "webapp", "telegram_web_app":
+			if value == "" { log.Printf("skip admin menu item key=%q: empty Mini App URL", item.Key); continue }
+			button.WebApp = &WebAppInfo{URL: value}
+		case "callback", "callback_data", "internal", "bot_command", "command":
+			if value == "" { value = menuCallbackForKey(item.Key) }
 			if value == "" || len(value) > 64 {
+				log.Printf("skip admin menu item key=%q: unsupported callback action/value %q", item.Key, value)
 				continue
 			}
 			button.CallbackData = value
 		default:
+			// Some admin versions specify only the menu key and omit action.type.
 			value = menuCallbackForKey(item.Key)
 			if value == "" {
+				log.Printf("skip admin menu item key=%q: unsupported action type %q", item.Key, actionType)
 				continue
 			}
 			button.CallbackData = value
 		}
 		buttons = append(buttons, button)
 	}
+	log.Printf("admin menu applied: configured=%d visible=%d locale=%s", len(raw.Items), len(buttons), lang)
 	rows := make([][]InlineKeyboardButton, 0, (len(buttons)+1)/2)
 	for i := 0; i < len(buttons); i += 2 {
 		row := []InlineKeyboardButton{buttons[i]}
@@ -1824,16 +1833,27 @@ func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
 }
 
 func menuCallbackForKey(key string) string {
-	switch strings.ToLower(strings.TrimSpace(key)) {
-	case "products", "shop", "shopping", "start_shopping": return "menu:products"
-	case "orders", "my_orders": return "menu:orders"
-	case "wallet", "my_wallet": return "menu:wallet"
-	case "affiliate", "promotion": return "menu:affiliate"
-	case "giftcard", "gift_card": return "menu:giftcard"
-	case "language", "switch_language": return "menu:language"
-	case "help", "help_center": return "menu:help"
-	case "home", "index": return "menu:home"
-	default: return ""
+	normalized := strings.ToLower(strings.TrimSpace(key))
+	normalized = strings.NewReplacer("-", "_", " ", "_", ".", "_").Replace(normalized)
+	switch normalized {
+	case "products", "product", "goods", "shop", "shopping", "start_shopping", "shopping_start", "product_list", "goods_list":
+		return "menu:products"
+	case "orders", "order", "my_orders", "order_list":
+		return "menu:orders"
+	case "wallet", "my_wallet", "balance":
+		return "menu:wallet"
+	case "affiliate", "promotion", "referral":
+		return "menu:affiliate"
+	case "giftcard", "gift_card", "redeem_gift_card":
+		return "menu:giftcard"
+	case "language", "switch_language", "change_language":
+		return "menu:language"
+	case "help", "help_center", "support", "customer_service":
+		return "menu:help"
+	case "home", "index":
+		return "menu:home"
+	default:
+		return ""
 	}
 }
 
