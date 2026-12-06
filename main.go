@@ -1793,6 +1793,7 @@ func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
 			continue
 		}
 		actionType := strings.ToLower(strings.TrimSpace(item.Action.Type))
+		actionType = strings.ReplaceAll(actionType, "-", "_")
 		value := strings.TrimSpace(item.Action.Value)
 		button := InlineKeyboardButton{Text: label}
 		switch actionType {
@@ -1803,6 +1804,9 @@ func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
 			if value == "" { log.Printf("skip admin menu item key=%q: empty Mini App URL", item.Key); continue }
 			button.WebApp = &WebAppInfo{URL: value}
 		case "callback", "callback_data", "internal", "bot_command", "command":
+			if mapped := menuCallbackForKey(value); mapped != "" {
+				value = mapped
+			}
 			if value == "" { value = menuCallbackForKey(item.Key) }
 			if value == "" || len(value) > 64 {
 				log.Printf("skip admin menu item key=%q: unsupported callback action/value %q", item.Key, value)
