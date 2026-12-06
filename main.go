@@ -969,7 +969,14 @@ func (b *Bot) sendCategories(ctx context.Context, chatID int64, lang string) {
 	for _, category := range categories {
 		label := localizedValue(category.Name, lang)
 		if label == "" { label = category.Slug }
-		if category.Icon != "" { label = category.Icon + " " + label }
+		// Uploaded category image paths are not valid Telegram button labels.
+		// Keep emoji/text icons, but do not display paths or image URLs.
+		icon := strings.TrimSpace(category.Icon)
+		if icon != "" && !strings.HasPrefix(icon, "/") &&
+			!strings.HasPrefix(strings.ToLower(icon), "http://") &&
+			!strings.HasPrefix(strings.ToLower(icon), "https://") {
+			label = icon + " " + label
+		}
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("products:category:%d", category.ID)}})
 	}
 	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
