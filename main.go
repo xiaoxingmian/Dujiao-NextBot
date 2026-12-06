@@ -1003,36 +1003,18 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, ca
 	}
 	if len(products) == 0 { b.sendText(ctx, chatID, localized(lang, "no_products")); return }
 	rows := make([][]InlineKeyboardButton, 0, len(products)+2)
-	var details strings.Builder
-	details.WriteString(localized(lang, "product_list_title"))
-	details.WriteString("\n\n")
-	for i, product := range products {
+	for _, product := range products {
 		title := localizedValue(product.Title, lang)
 		if title == "" { title = product.Slug }
-		price := lowestProductPrice(product)
-		stock := product.ManualStockAvailable + product.AutoStockAvailable
-		if product.IsSoldOut { stock = 0 }
-
-		if i > 0 { details.WriteString("\n\n") }
-		details.WriteString(title)
-		if price != "" {
-			details.WriteString("\n💰 ")
-			details.WriteString(envOr("CURRENCY_SYMBOL", "￥"))
-			details.WriteString(price)
-			details.WriteString(localized(lang, "price_from"))
-		}
-		details.WriteString(fmt.Sprintf("\n📦 %s: %d", localized(lang, "stock"), stock))
-
-		// Keep product buttons short; full product information is displayed above.
 		rows = append(rows, []InlineKeyboardButton{{Text: title, CallbackData: "products:item:" + product.Slug}})
 	}
 	nav := []InlineKeyboardButton{}
 	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "‹", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page-1)}) }
 	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page+1)}) }
 	if len(nav)>0 { rows=append(rows,nav) }
-	rows=append(rows,[]InlineKeyboardButton{{Text: localized(lang,"back_categories"),CallbackData:"products:back"},{Text:localized(lang,"back_home"),CallbackData:"menu:home"}})
+	rows=append(rows,[]InlineKeyboardButton{{Text: localized(lang,"back_categories"),CallbackData:"products:back"},{Text: localized(lang,"back_home"),CallbackData:"menu:home"}})
 	markup := ReplyMarkup{InlineKeyboard: rows}
-	messageText := details.String()
+	messageText := localized(lang, "product_list_title")
 	if messageID > 0 {
 		if err := b.editMessage(ctx, chatID, messageID, messageText, markup); err == nil { return } else { log.Printf("edit product page: %v", err) }
 	}
