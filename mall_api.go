@@ -163,10 +163,18 @@ type MallLoginResult struct {
 	ExpiresAt string `json:"expires_at"`
 }
 
+type MallOrderItem struct {
+	Title map[string]string `json:"title"`
+	Quantity int `json:"quantity"`
+	TotalPrice string `json:"total_price"`
+}
+
 type MallOrder struct {
 	OrderNo string `json:"order_no"`
 	Status string `json:"status"`
+	Currency string `json:"currency"`
 	TotalAmount string `json:"total_amount"`
+	Items []MallOrderItem `json:"items"`
 }
 
 type MallSiteConfig struct {
