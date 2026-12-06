@@ -499,6 +499,18 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 			channel, e2 := strconv.ParseUint(parts[3], 10, 32)
 			if e1 == nil && e2 == nil { b.retryProductPayment(ctx, chatID, lang, q.From.ID, sid, uint(channel)) }
 		}
+	case strings.HasPrefix(q.Data, "manual:select:") || strings.HasPrefix(q.Data, "manual:toggle:") || strings.HasPrefix(q.Data, "manual:submit:"):
+		b.answerCallback(ctx, q.ID, "")
+		parts := strings.Split(q.Data, ":")
+		if len(parts) >= 3 {
+			sid, err := strconv.ParseInt(parts[2], 10, 64)
+			if err == nil {
+				if parts[1] == "submit" { b.submitManualMultiChoice(ctx, chatID, lang, q.From.ID, sid) } else if len(parts) == 4 {
+					optionIndex, e := strconv.Atoi(parts[3])
+					if e == nil && optionIndex >= 0 { b.handleManualOption(ctx, chatID, lang, q.From.ID, sid, optionIndex, parts[1] == "toggle") }
+				}
+			}
+		}
 	case strings.HasPrefix(q.Data, "purchase:"):
 		b.answerCallback(ctx, q.ID, "")
 		parts := strings.Split(q.Data, ":")
@@ -1016,15 +1028,37 @@ func manualOptionLabel(option any, lang string) string {
 	return fmt.Sprint(option)
 }
 
-func (b *Bot) promptManualFormField(ctx context.Context, chatID int64, lang string, field ManualFormField, index, total int) {
-	message := fmt.Sprintf("%s (%d/%d)\n%s", localized(lang, "manual_form_prompt"), index+1, total, manualFieldLabel(field, lang))
-	if field.Required { message += " *" } else { message += "\n" + "（选填；发送 - 可跳过）" }
-	if len(field.Options) > 0 {
-		options := make([]string, 0, len(field.Options))
-		for _, option := range field.Options { options = append(options, manualOptionLabel(option, lang)) }
-		message += "\n" + strings.Join(options, " / ")
+func manualOptionValue(option any) string {
+	if m, ok := option.(map[string]any); ok { if v, exists := m["value"]; exists { return fmt.Sprint(v) } }
+	if value, ok := option.(string); ok { return value }
+	return fmt.Sprint(option)
+}
+
+func isManualMultiField(field ManualFormField) bool {
+	return field.Type == "checkbox" || field.Type == "multiselect" || field.Type == "multi_select"
+}
+
+func (b *Bot) promptManualFormField(ctx context.Context, chatID int64, lang string, sessionID int64, field ManualFormField, index, total int, selected []string) {
+	message := fmt.Sprintf("%s (%d/%d)\\n%s", localized(lang, "manual_form_prompt"), index+1, total, manualFieldLabel(field, lang))
+	if field.Required { message += " *" } else { message += "\\n（选填；发送 - 可跳过）" }
+	message += "\\n/cancel"
+	if (field.Type == "select" || field.Type == "radio") && len(field.Options) > 0 {
+		rows := [][]InlineKeyboardButton{}
+		for i, option := range field.Options { rows = append(rows, []InlineKeyboardButton{{Text: manualOptionLabel(option, lang), CallbackData: fmt.Sprintf("manual:select:%d:%d", sessionID, i)}}) }
+		_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
+		return
 	}
-	message += "\n/cancel"
+	if isManualMultiField(field) && len(field.Options) > 0 {
+		rows := [][]InlineKeyboardButton{}
+		for i, option := range field.Options {
+			value := manualOptionValue(option); mark := "▫️"
+			for _, chosen := range selected { if chosen == value { mark = "☑️"; break } }
+			rows = append(rows, []InlineKeyboardButton{{Text: mark + " " + manualOptionLabel(option, lang), CallbackData: fmt.Sprintf("manual:toggle:%d:%d", sessionID, i)}})
+		}
+		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "continue_button"), CallbackData: fmt.Sprintf("manual:submit:%d", sessionID)}})
+		_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
+		return
+	}
 	b.sendText(ctx, chatID, message)
 }
 
@@ -1033,7 +1067,61 @@ func (b *Bot) beginManualForm(ctx context.Context, chatID int64, lang string, us
 	if len(fields) == 0 { b.sendText(ctx, chatID, localized(lang, "manual_form_not_supported")); return }
 	_, err := b.db.Exec("UPDATE purchase_sessions SET manual_form_json='{}', manual_form_index=0, manual_form_active=1 WHERE id=? AND telegram_id=? AND order_created=0", sessionID, userID)
 	if err != nil { log.Printf("start manual form: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
-	b.promptManualFormField(ctx, chatID, lang, fields[0], 0, len(fields))
+	b.promptManualFormField(ctx, chatID, lang, sessionID, fields[0], 0, len(fields), nil)
+}
+
+func (b *Bot) handleManualOption(ctx context.Context, chatID int64, lang string, userID, sessionID int64, optionIndex int, toggle bool) {
+	session, err := b.getPurchaseSession(userID, sessionID)
+	if err != nil || session.ManualFormActive == 0 { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
+	product, err := b.mall.Product(ctx, session.ProductSlug)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	fields := parseManualFormFields(product.ManualFormSchema)
+	if session.ManualFormIndex < 0 || session.ManualFormIndex >= len(fields) { return }
+	field := fields[session.ManualFormIndex]
+	if optionIndex >= len(field.Options) || optionIndex < 0 { return }
+	value := manualOptionValue(field.Options[optionIndex])
+	values := map[string]string{}
+	_ = json.Unmarshal([]byte(session.ManualFormJSON), &values)
+	if isManualMultiField(field) && toggle {
+		chosen := []string{}
+		if values[field.Key] != "" { _ = json.Unmarshal([]byte(values[field.Key]), &chosen) }
+		found := false
+		for i, item := range chosen { if item == value { chosen = append(chosen[:i], chosen[i+1:]...); found = true; break } }
+		if !found { chosen = append(chosen, value) }
+		encodedChoices, _ := json.Marshal(chosen); values[field.Key] = string(encodedChoices)
+		encoded, _ := json.Marshal(values)
+		_, _ = b.db.Exec("UPDATE purchase_sessions SET manual_form_json=? WHERE id=? AND telegram_id=?", string(encoded), sessionID, userID)
+		b.promptManualFormField(ctx, chatID, lang, sessionID, field, session.ManualFormIndex, len(fields), chosen)
+		return
+	}
+	values[field.Key] = value
+	encoded, _ := json.Marshal(values); next := session.ManualFormIndex + 1
+	_, err = b.db.Exec("UPDATE purchase_sessions SET manual_form_json=?, manual_form_index=?, manual_form_active=? WHERE id=? AND telegram_id=?", string(encoded), next, boolToInt(next < len(fields)), sessionID, userID)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	if next < len(fields) { b.promptManualFormField(ctx, chatID, lang, sessionID, fields[next], next, len(fields), nil); return }
+	b.sendText(ctx, chatID, localized(lang, "manual_form_done")); b.confirmPurchasePreview(ctx, chatID, lang, userID, sessionID)
+}
+
+func (b *Bot) submitManualMultiChoice(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
+	session, err := b.getPurchaseSession(userID, sessionID)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "purchase_expired")); return }
+	product, err := b.mall.Product(ctx, session.ProductSlug)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	fields := parseManualFormFields(product.ManualFormSchema)
+	if session.ManualFormIndex < 0 || session.ManualFormIndex >= len(fields) { return }
+	field := fields[session.ManualFormIndex]
+	values := map[string]string{}; _ = json.Unmarshal([]byte(session.ManualFormJSON), &values)
+	chosen := []string{}; if values[field.Key] != "" { _ = json.Unmarshal([]byte(values[field.Key]), &chosen) }
+	if field.Required && len(chosen) == 0 {
+		b.sendText(ctx, chatID, localized(lang, "manual_form_invalid"))
+		b.promptManualFormField(ctx, chatID, lang, sessionID, field, session.ManualFormIndex, len(fields), chosen); return
+	}
+	values[field.Key] = strings.Join(chosen, ",")
+	encoded, _ := json.Marshal(values); next := session.ManualFormIndex + 1
+	_, err = b.db.Exec("UPDATE purchase_sessions SET manual_form_json=?, manual_form_index=?, manual_form_active=? WHERE id=? AND telegram_id=?", string(encoded), next, boolToInt(next < len(fields)), sessionID, userID)
+	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+	if next < len(fields) { b.promptManualFormField(ctx, chatID, lang, sessionID, fields[next], next, len(fields), nil); return }
+	b.sendText(ctx, chatID, localized(lang, "manual_form_done")); b.confirmPurchasePreview(ctx, chatID, lang, userID, sessionID)
 }
 
 func (b *Bot) receiveManualFormAnswer(ctx context.Context, chatID, userID int64, lang, answer string) {
@@ -1048,7 +1136,7 @@ func (b *Bot) receiveManualFormAnswer(ctx context.Context, chatID, userID int64,
 	field := fields[session.ManualFormIndex]
 	value := strings.TrimSpace(answer)
 	if value == "-" && !field.Required { value = "" }
-	if value == "" && field.Required { b.sendText(ctx, chatID, localized(lang, "manual_form_invalid")); b.promptManualFormField(ctx, chatID, lang, field, session.ManualFormIndex, len(fields)); return }
+	if value == "" && field.Required { b.sendText(ctx, chatID, localized(lang, "manual_form_invalid")); b.promptManualFormField(ctx, chatID, lang, session.ID, field, session.ManualFormIndex, len(fields), nil); return }
 	if value != "" && (field.Type == "select" || field.Type == "radio") && len(field.Options) > 0 {
 		valid := false
 		for _, option := range field.Options {
@@ -1066,7 +1154,7 @@ func (b *Bot) receiveManualFormAnswer(ctx context.Context, chatID, userID int64,
 	if _, err = b.db.Exec("UPDATE purchase_sessions SET manual_form_json=?, manual_form_index=?, manual_form_active=? WHERE id=? AND telegram_id=?", string(encoded), next, boolToInt(next < len(fields)), session.ID, userID); err != nil {
 		log.Printf("save manual form: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return
 	}
-	if next < len(fields) { b.promptManualFormField(ctx, chatID, lang, fields[next], next, len(fields)); return }
+	if next < len(fields) { b.promptManualFormField(ctx, chatID, lang, session.ID, fields[next], next, len(fields), nil); return }
 	b.sendText(ctx, chatID, localized(lang, "manual_form_done"))
 	b.confirmPurchasePreview(ctx, chatID, lang, userID, session.ID)
 }
