@@ -1743,10 +1743,11 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 	description := envOr("SHOP_DESCRIPTION", "Dujiao-Next 商城机器人")
 	coverURL := strings.TrimSpace(os.Getenv("SHOP_COVER_URL"))
 	welcomeMessage := localized(lang, "greeting")
+	channelDisplayNameSet := false
 	if b.channel != nil {
 		channelConfig, _ := b.channel.Snapshot()
 		if channelConfig.Enabled {
-			if value := strings.TrimSpace(channelConfig.Basic.DisplayName); value != "" { shopName = value }
+			if value := strings.TrimSpace(channelConfig.Basic.DisplayName); value != "" { shopName = value; channelDisplayNameSet = true }
 			if value := localizedChannelText(channelConfig.Basic.Description, lang, ""); value != "" { description = value }
 			if value := strings.TrimSpace(channelConfig.Basic.CoverURL); value != "" { coverURL = value }
 			if channelConfig.Welcome.Enabled {
@@ -1756,7 +1757,7 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 	}
 	if b.mall != nil {
 		if site, err := b.mall.SiteConfig(ctx); err == nil {
-			if strings.TrimSpace(os.Getenv("SHOP_NAME")) == "" && site.SiteName != "" {
+			if strings.TrimSpace(os.Getenv("SHOP_NAME")) == "" && !channelDisplayNameSet && site.SiteName != "" {
 				shopName = "✨ " + site.SiteName
 			}
 			if strings.TrimSpace(os.Getenv("CURRENCY_SYMBOL")) == "" {
