@@ -761,7 +761,7 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 	message.WriteString(localized(lang, "orders_title"))
 	rows := make([][]InlineKeyboardButton, 0, len(orders)+2)
 	for _, order := range orders {
-		fmt.Fprintf(&message, "\\n\\n#%s\\n%s: %s\\n%s: %s", order.OrderNo, localized(lang, "order_status"), order.Status, localized(lang, "price"), order.TotalAmount)
+		fmt.Fprintf(&message, "\n\n#%s\n%s: %s\n%s: %s", order.OrderNo, localized(lang, "order_status"), order.Status, localized(lang, "price"), order.TotalAmount)
 	}
 	nav := []InlineKeyboardButton{}
 	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "‹", CallbackData: fmt.Sprintf("orders:page:%d", page-1)}) }
@@ -1039,9 +1039,9 @@ func isManualMultiField(field ManualFormField) bool {
 }
 
 func (b *Bot) promptManualFormField(ctx context.Context, chatID int64, lang string, sessionID int64, field ManualFormField, index, total int, selected []string) {
-	message := fmt.Sprintf("%s (%d/%d)\\n%s", localized(lang, "manual_form_prompt"), index+1, total, manualFieldLabel(field, lang))
-	if field.Required { message += " *" } else { message += "\\n（选填；发送 - 可跳过）" }
-	message += "\\n/cancel"
+	message := fmt.Sprintf("%s (%d/%d)\n%s", localized(lang, "manual_form_prompt"), index+1, total, manualFieldLabel(field, lang))
+	if field.Required { message += " *" } else { message += "\n（选填；发送 - 可跳过）" }
+	message += "\n/cancel"
 	if (field.Type == "select" || field.Type == "radio") && len(field.Options) > 0 {
 		rows := [][]InlineKeyboardButton{}
 		for i, option := range field.Options { rows = append(rows, []InlineKeyboardButton{{Text: manualOptionLabel(option, lang), CallbackData: fmt.Sprintf("manual:select:%d:%d", sessionID, i)}}) }
@@ -1143,7 +1143,7 @@ func (b *Bot) receiveManualFormAnswer(ctx context.Context, chatID, userID int64,
 			if value == manualOptionLabel(option, lang) || value == fmt.Sprint(option) { valid = true; break }
 			if m, ok := option.(map[string]any); ok && value == fmt.Sprint(m["value"]) { valid = true; break }
 		}
-		if !valid { b.sendText(ctx, chatID, localized(lang, "manual_form_invalid")); b.promptManualFormField(ctx, chatID, lang, field, session.ManualFormIndex, len(fields)); return }
+		if !valid { b.sendText(ctx, chatID, localized(lang, "manual_form_invalid")); b.promptManualFormField(ctx, chatID, lang, session.ID, field, session.ManualFormIndex, len(fields), nil); return }
 	}
 	values := map[string]string{}
 	if strings.TrimSpace(session.ManualFormJSON) != "" { _ = json.Unmarshal([]byte(session.ManualFormJSON), &values) }
