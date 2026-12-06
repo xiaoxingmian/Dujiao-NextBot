@@ -982,7 +982,7 @@ func (b *Bot) sendCategories(ctx context.Context, chatID int64, lang string) {
 			!strings.HasPrefix(strings.ToLower(icon), "https://") {
 			label = icon + " " + label
 		}
-		if count > 0 { label = fmt.Sprintf("%s (%d)", label, count) }
+		label = fmt.Sprintf("%s (%d)", label, count)
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("products:category:%d", category.ID)}})
 	}
 	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
@@ -1027,16 +1027,18 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, ca
 }
 
 func lowestProductPrice(product MallProduct) string {
-	lowest := strings.TrimSpace(product.PriceAmount)
-	lowestValue, lowestOK := strconv.ParseFloat(lowest, 64)
+	lowest := ""
+	lowestValue := 0.0
+	found := false
 	for _, sku := range product.SKUs {
 		if !sku.IsActive || sku.IsSoldOut { continue }
 		candidate := strings.TrimSpace(sku.PriceAmount)
 		value, err := strconv.ParseFloat(candidate, 64)
 		if err != nil { continue }
-		if !lowestOK || value < lowestValue { lowest, lowestValue, lowestOK = candidate, value, true }
+		if !found || value < lowestValue { lowest, lowestValue, found = candidate, value, true }
 	}
-	return lowest
+	if found { return lowest }
+	return strings.TrimSpace(product.PriceAmount)
 }
 
 func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, userID int64, slug string) {
