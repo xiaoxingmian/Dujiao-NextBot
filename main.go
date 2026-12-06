@@ -1635,7 +1635,6 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, 
 		minQty:=product.MinPurchaseQuantity;if minQty<1{minQty=1};stock:=productAvailableStock(product,nil)
 		if stock<0 || stock>=minQty { rows = append(rows, []InlineKeyboardButton{{Text: fmt.Sprintf("立即购买 · %s%s", currency, effectiveProductPrice(product,profile.MemberLevelID)), CallbackData: fmt.Sprintf("buy:%d", sessionID)}}) }
 	}
-	}
 	rows = append(rows, []InlineKeyboardButton{{Text: "≪ 返回列表", CallbackData: fmt.Sprintf("products:category:%d", product.CategoryID)}})
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
 }
