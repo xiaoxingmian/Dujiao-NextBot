@@ -823,6 +823,7 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 		markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
 			{{Text: "🚀立即开通", CallbackData: "affiliate:open"}},
 			{{Text: "≪返回主菜单", CallbackData: "menu:home"}},
+			{{Text: "🌐切换语言", CallbackData: "menu:language"}},
 		}}
 		_ = b.send(ctx, chatID, message, markup)
 		return
@@ -836,6 +837,7 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 		{{Text: "📨分享邀请链接", CallbackData: "affiliate:share"}},
 		{{Text: "💸申请提现", CallbackData: "affiliate:withdraw"}},
 		{{Text: "≪返回主菜单", CallbackData: "menu:home"}},
+		{{Text: "🌐切换语言", CallbackData: "menu:language"}},
 	}
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
 }
@@ -950,6 +952,7 @@ func (b *Bot) sendWallet(ctx context.Context, chatID int64, lang string, user Us
 		{{Text: "💳充值", CallbackData: "menu:recharge"}},
 		{{Text: "📝查看交易记录", CallbackData: "wallet:transactions"}},
 		{{Text: "≪返回主菜单", CallbackData: "menu:home"}},
+		{{Text: "🌐切换语言", CallbackData: "menu:language"}},
 	}}
 	_ = b.send(ctx, chatID, message, markup)
 }
@@ -1227,6 +1230,7 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("orders:page:%s:%d", ordersStatusKey(status), page+1)}) }
 	if len(nav) > 0 { rows = append(rows, nav) }
 	rows = append(rows, []InlineKeyboardButton{{Text: "≪返回主菜单", CallbackData: "menu:home"}})
+	rows = append(rows, []InlineKeyboardButton{{Text: "🌐切换语言", CallbackData: "menu:language"}})
 	payload := map[string]any{"chat_id": chatID, "text": message.String(), "parse_mode": "HTML"}
 	if len(rows) > 0 { payload["reply_markup"] = ReplyMarkup{InlineKeyboard: rows} }
 	if err := b.api(ctx, "sendMessage", payload, nil); err != nil { log.Printf("send orders: %v", err) }
