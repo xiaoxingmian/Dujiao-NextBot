@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"net/mail"
 	"regexp"
+	"runtime"
 	"unicode/utf8"
 	"os"
 	"os/signal"
@@ -220,9 +221,20 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	var botInfo TelegramResponse[User]
-	if err := bot.api(ctx, "getMe", map[string]any{}, &botInfo); err == nil && botInfo.OK { bot.username = botInfo.Result.Username }
-	if bot.username == "" { log.Println("Telegram bot username unavailable; referral links will use storefront URLs") } else { log.Printf("Telegram bot username: @%s", bot.username) }
+	if err := bot.api(ctx, "getMe", map[string]any{}, &botInfo); err != nil {
+		log.Printf("Telegram getMe failed: %v", err)
+	} else if botInfo.OK {
+		bot.username = botInfo.Result.Username
+	} else {
+		log.Printf("Telegram getMe returned ok=false: %s", botInfo.Desc)
+	}
+	if bot.username == "" {
+		log.Println("Telegram bot username unavailable; referral links will use storefront URLs")
+	} else {
+		log.Printf("Telegram bot username: @%s", bot.username)
+	}
 	log.Println("Dujiao-Next Telegram Bot starting (long polling)")
+	go runMemoryMonitor(ctx)
 	if channel != nil {
 		log.Println("Dujiao-Next Channel client enabled")
 		go channel.run(ctx)
@@ -263,6 +275,30 @@ func (b *Bot) api(ctx context.Context, method string, payload any, out any) erro
 	return nil
 }
 
+
+// runMemoryMonitor reports Go-managed memory so container RSS spikes can be
+// distinguished from heap growth, goroutine growth, and non-Go memory.
+func runMemoryMonitor(ctx context.Context) {
+	logMemoryStats("startup")
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			logMemoryStats("periodic")
+		}
+	}
+}
+
+func logMemoryStats(label string) {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	log.Printf("Go memory [%s]: heap_alloc=%dMiB heap_inuse=%dMiB heap_sys=%dMiB sys=%dMiB stack_inuse=%dMiB gc_cycles=%d goroutines=%d",
+		label, m.HeapAlloc>>20, m.HeapInuse>>20, m.HeapSys>>20,
+		m.Sys>>20, m.StackInuse>>20, m.NumGC, runtime.NumGoroutine())
+}
 
 type paymentReminderCandidate struct {
 	sessionID int64
