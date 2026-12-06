@@ -569,6 +569,8 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		id, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "products:category:"), 10, 64)
 		if err != nil { b.sendText(ctx, chatID, localized(lang, "unknown")); return }
 		b.sendProductList(ctx, chatID, lang, id, 1, 0)
+	case q.Data == "products:pageinfo":
+		b.answerCallback(ctx, q.ID, "")
 	case strings.HasPrefix(q.Data, "products:page:"):
 		b.answerCallback(ctx, q.ID, "")
 		parts := strings.Split(q.Data, ":")
@@ -996,23 +998,25 @@ func (b *Bot) sendCategories(ctx context.Context, chatID int64, lang string) {
 func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, categoryID int64, page int, messageID int) {
 	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
 	products, pagination, err := b.mall.Products(ctx, page, 5, categoryID, "")
-	if err != nil {
-		log.Printf("load products: %v", err)
-		b.sendText(ctx, chatID, localized(lang, "api_error"))
-		return
-	}
+	if err != nil { log.Printf("load products: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	if len(products) == 0 { b.sendText(ctx, chatID, localized(lang, "no_products")); return }
+	currency := envOr("CURRENCY_SYMBOL", "¥")
 	rows := make([][]InlineKeyboardButton, 0, len(products)+2)
 	for _, product := range products {
 		title := localizedValue(product.Title, lang)
 		if title == "" { title = product.Slug }
-		rows = append(rows, []InlineKeyboardButton{{Text: title, CallbackData: "products:item:" + product.Slug}})
+		price := lowestProductPrice(product)
+		stock := product.ManualStockAvailable + product.AutoStockAvailable
+		if product.IsSoldOut { stock = 0 }
+		label := fmt.Sprintf("%s - %s%s💳起 📦 库存:%d", title, currency, price, stock)
+		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: "products:item:" + product.Slug}})
 	}
 	nav := []InlineKeyboardButton{}
-	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "‹", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page-1)}) }
-	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page+1)}) }
-	if len(nav)>0 { rows=append(rows,nav) }
-	rows=append(rows,[]InlineKeyboardButton{{Text: localized(lang,"back_categories"),CallbackData:"products:back"},{Text: localized(lang,"back_home"),CallbackData:"menu:home"}})
+	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "◀️ 上一页", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page-1)}) }
+	if pagination.TotalPage > 0 { nav = append(nav, InlineKeyboardButton{Text: fmt.Sprintf("%d/%d", page, pagination.TotalPage), CallbackData: "products:pageinfo"}) }
+	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "下一页 ▶️", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page+1)}) }
+	if len(nav) > 0 { rows = append(rows, nav) }
+	rows = append(rows, []InlineKeyboardButton{{Text: "≪ 返回分类", CallbackData: "products:back"}, {Text: "≪ 返回主菜单", CallbackData: "menu:home"}})
 	markup := ReplyMarkup{InlineKeyboard: rows}
 	messageText := localized(lang, "product_list_title")
 	if messageID > 0 {
@@ -1039,28 +1043,28 @@ func lowestProductPrice(product MallProduct) string {
 func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, userID int64, slug string) {
 	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
 	product, err := b.mall.Product(ctx, slug)
-	if err != nil {
-		log.Printf("load product detail: %v", err)
-		b.sendText(ctx, chatID, localized(lang, "api_error"))
-		return
-	}
+	if err != nil { log.Printf("load product detail: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	title := localizedValue(product.Title, lang)
 	description := localizedValue(product.Description, lang)
 	if description == "" { description = localizedValue(product.Content, lang) }
-	stock := localized(lang,"in_stock")
-	if product.IsSoldOut { stock = localized(lang,"sold_out") }
-	message := fmt.Sprintf("🛍 %s\n\n%s\n\n💰 %s: %s\n📦 %s: %s", title, description, localized(lang,"price"), product.PriceAmount, localized(lang,"stock"), stock)
-	defaultSKU := uint(0)
-	if len(product.SKUs) > 0 { for _, sku := range product.SKUs { if sku.IsActive && !sku.IsSoldOut { defaultSKU = sku.ID; break } } }
-	sessionID, sessionErr := b.createPurchaseSession(userID, slug, product.CategoryID, defaultSKU)
+	stock := product.ManualStockAvailable + product.AutoStockAvailable
+	if product.IsSoldOut { stock = 0 }
+	currency := envOr("CURRENCY_SYMBOL", "¥")
+	message := fmt.Sprintf("📦 %s\n\n%s\n\n📋 规格：", title, description)
+	sessionID, sessionErr := b.createPurchaseSession(userID, slug, product.CategoryID, 0)
 	rows := [][]InlineKeyboardButton{}
-	if !product.IsSoldOut && sessionErr == nil && (len(product.SKUs) == 0 || defaultSKU > 0) {
-		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "buy_button"), CallbackData: fmt.Sprintf("buy:%d", sessionID)}})
+	if len(product.SKUs) > 0 {
+		for _, sku := range product.SKUs {
+			if !sku.IsActive || sku.IsSoldOut { continue }
+			spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
+			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%d", spec, currency, sku.PriceAmount, stock)
+			if len(label) > 60 { label = label[:57] + "..." }
+			if sessionErr == nil { rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}}) }
+		}
+	} else if !product.IsSoldOut && sessionErr == nil {
+		rows = append(rows, []InlineKeyboardButton{{Text: fmt.Sprintf("立即购买 · %s%s", currency, product.PriceAmount), CallbackData: fmt.Sprintf("buy:%d", sessionID)}})
 	}
-	rows = append(rows,
-		[]InlineKeyboardButton{{Text: localized(lang, "back_products"), CallbackData: fmt.Sprintf("products:category:%d", product.CategoryID)}},
-		[]InlineKeyboardButton{{Text: localized(lang, "back_home"), CallbackData: "menu:home"}},
-	)
+	rows = append(rows, []InlineKeyboardButton{{Text: "≪ 返回列表", CallbackData: fmt.Sprintf("products:category:%d", product.CategoryID)}})
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
 }
 
@@ -1104,10 +1108,20 @@ func formatSKUSpec(sku MallSKU) string {
 func selectedSKU(product MallProduct, id uint) (MallSKU, bool) { for _, sku := range product.SKUs { if sku.ID == id { return sku, true } }; return MallSKU{}, false }
 func (b *Bot) sendSKUChoices(ctx context.Context, chatID int64, lang string, userID, sessionID int64, product MallProduct) {
 	rows := [][]InlineKeyboardButton{}
-	for _, sku := range product.SKUs { if !sku.IsActive || sku.IsSoldOut { continue }; label := fmt.Sprintf("%s · %s", formatSKUSpec(sku), sku.PriceAmount); if len(label)>60 { label=label[:57]+"..." }; rows=append(rows,[]InlineKeyboardButton{{Text:label,CallbackData:fmt.Sprintf("purchase:sku:%d:%d",sessionID,sku.ID)}}) }
-	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"back_products"),CallbackData:fmt.Sprintf("products:category:%d",product.CategoryID)}})
-	_ = b.send(ctx,chatID,localized(lang,"choose_sku"),ReplyMarkup{InlineKeyboard:rows})
+	currency := envOr("CURRENCY_SYMBOL", "¥")
+	stock := product.ManualStockAvailable + product.AutoStockAvailable
+	if product.IsSoldOut { stock = 0 }
+	for _, sku := range product.SKUs {
+		if !sku.IsActive || sku.IsSoldOut { continue }
+		spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
+		label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%d", spec, currency, sku.PriceAmount, stock)
+		if len(label) > 60 { label = label[:57] + "..." }
+		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}})
+	}
+	rows = append(rows, []InlineKeyboardButton{{Text: "≪ 返回列表", CallbackData: fmt.Sprintf("products:category:%d", product.CategoryID)}})
+	_ = b.send(ctx, chatID, localized(lang, "choose_sku"), ReplyMarkup{InlineKeyboard: rows})
 }
+
 func (b *Bot) selectPurchaseSKU(ctx context.Context, chatID int64, lang string, userID, sessionID int64, skuID uint) {
 	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
 	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
