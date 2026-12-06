@@ -1550,6 +1550,14 @@ func effectiveSKUPrice(sku MallSKU) string {
 	if strings.TrimSpace(sku.PromotionPriceAmount)!="" { return sku.PromotionPriceAmount }
 	return sku.PriceAmount
 }
+func isStockConstraintError(err error) bool {
+	if err==nil{return false}
+	message:=strings.ToLower(err.Error())
+	for _,part:=range []string{"stock","库存","min_purchase_quantity","minimum purchase","quantity limit","insufficient inventory","sold out"} {
+		if strings.Contains(message,part){return true}
+	}
+	return false
+}
 func stockDisplay(stock int) string { if stock < 0 { return "不限" }; return strconv.Itoa(stock) }
 func stockStatusDisplay(status string) string {
 	switch status { case "unlimited": return "不限"; case "in_stock": return "有货"; case "low_stock": return "库存紧张"; case "out_of_stock": return "售罄"; default: return "有货" }
@@ -1751,7 +1759,7 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 	}
 	items:=b.purchaseItems(session,product)
 	formData:=b.purchaseManualFormData(session,product.ID)
-	preview,err:=b.mall.PreviewOrder(ctx,b.getMallToken(userID),items,formData,b.getAffiliateAttribution(userID));if err!=nil{log.Printf("preview order: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	preview,err:=b.mall.PreviewOrder(ctx,b.getMallToken(userID),items,formData,b.getAffiliateAttribution(userID));if err!=nil{log.Printf("preview order: %v",err);if isStockConstraintError(err){b.sendText(ctx,chatID,localized(lang,"sold_out"))}else{b.sendText(ctx,chatID,localized(lang,"api_error"))};return}
 	channels,err:=b.mall.OrderPaymentChannels(ctx,b.getMallToken(userID),preview.TotalAmount,items);if err!=nil{log.Printf("order payment channels: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	message:=fmt.Sprintf("%s\n\n%s\n%s: %s %s\n%s: %d",localized(lang,"purchase_preview"),localizedValue(product.Title,lang),localized(lang,"total_amount"),preview.TotalAmount,preview.Currency,localized(lang,"quantity"),session.Quantity)
 	rows:=[][]InlineKeyboardButton{}
@@ -2122,7 +2130,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 		return
 	}
 	result,err:=b.mall.CreateOrderAndPay(ctx,b.getMallToken(userID),b.purchaseItems(session,product),channelID,true,b.purchaseManualFormData(session,product.ID),b.getAffiliateAttribution(userID))
-	if err!=nil{log.Printf("create product order: %v",err);if channelID==0{b.sendText(ctx,chatID,"钱包余额不足或余额支付暂不可用，请先充值后重试。")}else{b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"))};return}
+	if err!=nil{log.Printf("create product order: %v",err);if isStockConstraintError(err){b.sendText(ctx,chatID,localized(lang,"sold_out"))}else if channelID==0{b.sendText(ctx,chatID,"钱包余额不足或余额支付暂不可用，请先充值后重试。")}else{b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"))};return}
 	_,_=b.db.Exec("UPDATE purchase_sessions SET order_no=?,payment_id=?,payment_expires_at=?,payment_chat_id=?,payment_reminder_stage=0,payment_last_status='pending_payment',manual_delivery=? WHERE id=? AND telegram_id=?",result.OrderNo,result.PaymentID,result.ExpiresAt,chatID,boolToInt(product.FulfillmentType=="manual"),sessionID,userID)
 	if result.OrderNo==""{b.sendText(ctx,chatID,localized(lang,"order_create_failed"));return}
 	message:=fmt.Sprintf("%s\n\n%s: %s",localized(lang,"order_created"),localized(lang,"order_number"),result.OrderNo)
