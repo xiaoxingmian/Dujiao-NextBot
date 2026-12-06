@@ -126,6 +126,9 @@ func main() {
 		log.Fatal(err)
 	}
 	if _, err := db.Exec("ALTER TABLE users ADD COLUMN affiliate_code TEXT NOT NULL DEFAULT ''"); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") { log.Printf("users affiliate_code migration: %v", err) }
+	for _, migration := range []string{"ALTER TABLE users ADD COLUMN invite_ticket TEXT NOT NULL DEFAULT ''","ALTER TABLE users ADD COLUMN pending_invite_code TEXT NOT NULL DEFAULT ''"} {
+		if _, err := db.Exec(migration); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") { log.Printf("users invite migration: %v",err) }
+	}
 
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS user_stats (
 		telegram_id INTEGER PRIMARY KEY,
@@ -422,6 +425,21 @@ func (b *Bot) upsertUser(user User) error {
 	return err
 }
 
+func (b *Bot) hasInviteTicket(id int64) bool {
+	var ticket string
+	return b.db.QueryRow("SELECT invite_ticket FROM users WHERE telegram_id=?",id).Scan(&ticket)==nil && strings.TrimSpace(ticket)!=""
+}
+func (b *Bot) completeInviteRegistration(ctx context.Context, chatID,userID int64,lang,code string) {
+	var ticket string
+	if err:=b.db.QueryRow("SELECT invite_ticket FROM users WHERE telegram_id=?",userID).Scan(&ticket);err!=nil||strings.TrimSpace(ticket)=="" { b.sendText(ctx,chatID,"邀请码注册会话已过期，请重新发送 /start。");return }
+	result,err:=b.mall.CompleteInviteRegistration(ctx,ticket,strings.TrimSpace(code))
+	if err!=nil { log.Printf("complete invite registration: %v",err); b.sendText(ctx,chatID,"邀请码无效或已失效，请检查后重新输入。");return }
+	if result.Token=="" { b.sendText(ctx,chatID,localized(lang,"api_error"));return }
+	if err:=b.saveMallToken(userID,result.Token);err!=nil { b.sendText(ctx,chatID,localized(lang,"api_error"));return }
+	_,_=b.db.Exec("UPDATE users SET invite_ticket='',pending_invite_code='' WHERE telegram_id=?",userID)
+	b.sendHome(ctx,chatID,lang,User{ID:userID})
+}
+
 func (b *Bot) saveMallToken(id int64, token string) error {
 	_, err := b.db.Exec("UPDATE users SET mall_token=?, updated_at=CURRENT_TIMESTAMP WHERE telegram_id=?", token, id)
 	return err
@@ -437,8 +455,22 @@ func (b *Bot) syncMallUser(ctx context.Context, user User) (MallUserProfile, int
 	if b.mall == nil { return MallUserProfile{}, 0, false }
 	token := b.getMallToken(user.ID)
 	if token == "" {
+		var existingTicket string
+		_ = b.db.QueryRow("SELECT invite_ticket FROM users WHERE telegram_id=?",user.ID).Scan(&existingTicket)
+		if strings.TrimSpace(existingTicket)!="" { return MallUserProfile{},0,false }
 		login, err := b.mall.TelegramLogin(ctx, b.token, user)
 		if err != nil { log.Printf("Dujiao-Next Telegram login: %v", err); return MallUserProfile{}, 0, false }
+		if login.InviteRequired {
+			_,_=b.db.Exec("UPDATE users SET invite_ticket=? WHERE telegram_id=?",login.InviteTicket,user.ID)
+			var inviteCode string
+			_ = b.db.QueryRow("SELECT pending_invite_code FROM users WHERE telegram_id=?",user.ID).Scan(&inviteCode)
+			if strings.TrimSpace(inviteCode)!="" {
+				completed, completeErr := b.mall.CompleteInviteRegistration(ctx,login.InviteTicket,inviteCode)
+				if completeErr != nil { log.Printf("complete Telegram invite registration: %v",completeErr); return MallUserProfile{},0,false }
+				login=completed
+				_,_=b.db.Exec("UPDATE users SET pending_invite_code='',invite_ticket='' WHERE telegram_id=?",user.ID)
+			} else { return MallUserProfile{},0,false }
+		}
 		token = login.Token
 		if token == "" { return MallUserProfile{}, 0, false }
 		if err := b.saveMallToken(user.ID, token); err != nil { log.Printf("save mall token: %v", err); return MallUserProfile{}, 0, false }
@@ -486,7 +518,11 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 	case "/start":
 		if len(parts) > 1 && strings.HasPrefix(parts[1], "aff_") {
 			code := strings.TrimSpace(strings.TrimPrefix(parts[1], "aff_"))
-			if len(code) >= 6 && len(code) <= 12 { _, _ = b.db.Exec("UPDATE users SET affiliate_code=? WHERE telegram_id=?", code, msg.From.ID) }
+			if len(code) >= 4 && len(code) <= 32 { _, _ = b.db.Exec("UPDATE users SET affiliate_code=? WHERE telegram_id=?", code, msg.From.ID) }
+		}
+		if len(parts) > 1 && strings.HasPrefix(parts[1], "inv_") {
+			code := strings.TrimSpace(strings.TrimPrefix(parts[1], "inv_"))
+			if len(code) >= 4 && len(code) <= 32 { _, _ = b.db.Exec("UPDATE users SET pending_invite_code=? WHERE telegram_id=?", code, msg.From.ID) }
 		}
 		if lang := b.getLanguage(msg.From.ID); lang == "" {
 			b.sendLanguagePicker(ctx, msg.Chat.ID)
@@ -504,8 +540,13 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 		b.sendHelpCenter(ctx, msg.Chat.ID, lang)
 	case "/cancel":
 		b.cancelManualForm(msg.From.ID)
+		_, _ = b.db.Exec("UPDATE users SET invite_ticket='',pending_invite_code='' WHERE telegram_id=?",msg.From.ID)
 		b.sendText(ctx, msg.Chat.ID, localized(b.getLanguage(msg.From.ID), "manual_form_cancelled"))
 	default:
+		if text := strings.TrimSpace(msg.Text); text != "" && !strings.HasPrefix(text, "/") && b.hasInviteTicket(msg.From.ID) {
+			b.completeInviteRegistration(ctx,msg.Chat.ID,msg.From.ID,b.getLanguage(msg.From.ID),text)
+			return
+		}
 		if text := strings.TrimSpace(msg.Text); text != "" && !strings.HasPrefix(text, "/") {
 			var sessionID int64
 			err := b.db.QueryRow("SELECT session_id FROM purchase_quantity_input WHERE telegram_id=?", msg.From.ID).Scan(&sessionID)
@@ -2389,6 +2430,10 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 	if name == "" { name = "用户" }
 	stats := b.getUserStats(user.ID)
 	profile, completedOrders, synced := b.syncMallUser(ctx, user)
+	if !synced && b.hasInviteTicket(user.ID) {
+		_ = b.send(ctx,chatID,"🔐 当前商城已开启邀请码注册。\n\n请发送有效的邀请码完成注册。\n也可以使用专属邀请码链接自动填写。\n\n发送 /cancel 可取消。",ReplyMarkup{})
+		return
+	}
 	balanceDisplay := "—"
 	if synced {
 		if amount, err := strconv.ParseFloat(profile.TotalSpent, 64); err == nil { stats.TotalSpent = amount }
