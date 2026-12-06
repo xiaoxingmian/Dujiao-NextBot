@@ -10,6 +10,8 @@ import (
 	"log"
 	"net/http"
 	"net/mail"
+	"regexp"
+	"unicode/utf8"
 	"os"
 	"os/signal"
 	"strconv"
@@ -961,6 +963,11 @@ type ManualFormField struct {
 	Required bool
 	Label map[string]string
 	LabelText string
+	Placeholder map[string]string
+	Regex string
+	Min *float64
+	Max *float64
+	MaxLen *int
 	Options []any
 }
 
@@ -978,17 +985,25 @@ func parseManualFormFields(schema map[string]any) []ManualFormField {
 			f.Label = map[string]string{}
 			for k,v := range label { f.Label[k] = fmt.Sprint(v) }
 		}
+		if placeholder, ok := m["placeholder"].(map[string]any); ok {
+			f.Placeholder = map[string]string{}
+			for k, v := range placeholder { f.Placeholder[k] = fmt.Sprint(v) }
+		}
+		f.Regex, _ = m["regex"].(string)
+		if n, ok := m["min"].(float64); ok { f.Min = &n }
+		if n, ok := m["max"].(float64); ok { f.Max = &n }
+		if n, ok := m["max_len"].(float64); ok { limit := int(n); f.MaxLen = &limit }
 		if options, ok := m["options"].([]any); ok { f.Options = options }
 		if f.Key != "" { fields = append(fields, f) }
 	}
 	return fields
 }
 
-func (b *Bot) purchaseManualFormData(session PurchaseSession, productID uint) map[string]map[string]string {
-	values := map[string]string{}
+func (b *Bot) purchaseManualFormData(session PurchaseSession, productID uint) map[string]map[string]any {
+	values := map[string]any{}
 	if strings.TrimSpace(session.ManualFormJSON) != "" { _ = json.Unmarshal([]byte(session.ManualFormJSON), &values) }
 	if len(values) == 0 { return nil }
-	return map[string]map[string]string{strconv.FormatUint(uint64(productID), 10): values}
+	return map[string]map[string]any{strconv.FormatUint(uint64(productID), 10): values}
 }
 
 func (b *Bot) hasActiveManualForm(userID int64) bool {
@@ -1081,15 +1096,14 @@ func (b *Bot) handleManualOption(ctx context.Context, chatID int64, lang string,
 	field := fields[session.ManualFormIndex]
 	if optionIndex >= len(field.Options) || optionIndex < 0 { return }
 	value := manualOptionValue(field.Options[optionIndex])
-	values := map[string]string{}
+	values := map[string]any{}
 	_ = json.Unmarshal([]byte(session.ManualFormJSON), &values)
 	if isManualMultiField(field) && toggle {
-		chosen := []string{}
-		if values[field.Key] != "" { _ = json.Unmarshal([]byte(values[field.Key]), &chosen) }
+		chosen := manualStringSlice(values[field.Key])
 		found := false
 		for i, item := range chosen { if item == value { chosen = append(chosen[:i], chosen[i+1:]...); found = true; break } }
 		if !found { chosen = append(chosen, value) }
-		encodedChoices, _ := json.Marshal(chosen); values[field.Key] = string(encodedChoices)
+		values[field.Key] = chosen
 		encoded, _ := json.Marshal(values)
 		_, _ = b.db.Exec("UPDATE purchase_sessions SET manual_form_json=? WHERE id=? AND telegram_id=?", string(encoded), sessionID, userID)
 		b.promptManualFormField(ctx, chatID, lang, sessionID, field, session.ManualFormIndex, len(fields), chosen)
@@ -1111,13 +1125,13 @@ func (b *Bot) submitManualMultiChoice(ctx context.Context, chatID int64, lang st
 	fields := parseManualFormFields(product.ManualFormSchema)
 	if session.ManualFormIndex < 0 || session.ManualFormIndex >= len(fields) { return }
 	field := fields[session.ManualFormIndex]
-	values := map[string]string{}; _ = json.Unmarshal([]byte(session.ManualFormJSON), &values)
-	chosen := []string{}; if values[field.Key] != "" { _ = json.Unmarshal([]byte(values[field.Key]), &chosen) }
+	values := map[string]any{}; _ = json.Unmarshal([]byte(session.ManualFormJSON), &values)
+	chosen := manualStringSlice(values[field.Key])
 	if field.Required && len(chosen) == 0 {
 		b.sendText(ctx, chatID, localized(lang, "manual_form_invalid"))
 		b.promptManualFormField(ctx, chatID, lang, sessionID, field, session.ManualFormIndex, len(fields), chosen); return
 	}
-	values[field.Key] = strings.Join(chosen, ",")
+	values[field.Key] = chosen
 	encoded, _ := json.Marshal(values); next := session.ManualFormIndex + 1
 	_, err = b.db.Exec("UPDATE purchase_sessions SET manual_form_json=?, manual_form_index=?, manual_form_active=? WHERE id=? AND telegram_id=?", string(encoded), next, boolToInt(next < len(fields)), sessionID, userID)
 	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
@@ -1143,9 +1157,14 @@ func (b *Bot) receiveManualFormAnswer(ctx context.Context, chatID, userID int64,
 		b.promptManualFormField(ctx, chatID, lang, session.ID, field, session.ManualFormIndex, len(fields), nil)
 		return
 	}
-	values := map[string]string{}
+	values := map[string]any{}
 	if strings.TrimSpace(session.ManualFormJSON) != "" { _ = json.Unmarshal([]byte(session.ManualFormJSON), &values) }
-	values[field.Key] = value
+	if field.Type == "number" {
+		n, _ := strconv.ParseFloat(value, 64)
+		values[field.Key] = n
+	} else {
+		values[field.Key] = value
+	}
 	encoded, err := json.Marshal(values)
 	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	next := session.ManualFormIndex + 1
@@ -1157,32 +1176,40 @@ func (b *Bot) receiveManualFormAnswer(ctx context.Context, chatID, userID int64,
 	b.confirmPurchasePreview(ctx, chatID, lang, userID, session.ID)
 }
 
+func manualStringSlice(value any) []string {
+	result := []string{}
+	switch items := value.(type) {
+	case []any:
+		for _, item := range items { result = append(result, fmt.Sprint(item)) }
+	case []string:
+		result = append(result, items...)
+	}
+	return result
+}
+
 func validateManualFieldValue(field ManualFormField, value string) bool {
 	value = strings.TrimSpace(value)
 	if value == "" { return !field.Required }
+	if field.MaxLen != nil && (field.Type == "text" || field.Type == "textarea" || field.Type == "phone" || field.Type == "email") && utf8.RuneCountInString(value) > *field.MaxLen { return false }
 	switch field.Type {
 	case "email":
 		addr, err := mail.ParseAddress(value)
-		return err == nil && addr.Address == value && strings.Contains(value, "@")
-	case "number", "numeric", "integer":
+		if err != nil || addr.Address != value { return false }
+	case "phone":
+		if !regexp.MustCompile(`^\\+?[0-9\\-()\\s]{6,20}$`).MatchString(value) { return false }
+	case "number":
 		n, err := strconv.ParseFloat(value, 64)
 		if err != nil { return false }
-		if field.Type == "integer" { return n == float64(int64(n)) }
-		return true
-	case "tel", "phone":
-		digits := 0
-		for _, r := range value {
-			if r >= '0' && r <= '9' { digits++; continue }
-			if strings.ContainsRune("+()- .", r) { continue }
-			return false
-		}
-		return digits >= 5
+		if field.Min != nil && n < *field.Min { return false }
+		if field.Max != nil && n > *field.Max { return false }
 	case "select", "radio":
-		if len(field.Options) == 0 { return true }
-		for _, option := range field.Options {
-			if value == manualOptionValue(option) || value == manualOptionLabel(option, "zh-CN") { return true }
-		}
-		return false
+		valid := false
+		for _, option := range field.Options { if value == manualOptionValue(option) { valid = true; break } }
+		if !valid { return false }
+	}
+	if field.Regex != "" {
+		re, err := regexp.Compile(field.Regex)
+		if err != nil || !re.MatchString(value) { return false }
 	}
 	return true
 }
