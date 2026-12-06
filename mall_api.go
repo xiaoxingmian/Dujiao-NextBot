@@ -321,10 +321,11 @@ func (c *MallClient) OrdersPage(ctx context.Context, token, status string, page,
 }
 
 
-func (c *MallClient) PreviewOrder(ctx context.Context, token string, items []MallOrderItemInput, formData ...map[string]map[string]any) (MallOrderPreview, error) {
+func (c *MallClient) PreviewOrder(ctx context.Context, token string, items []MallOrderItemInput, formData ...map[string]map[string]any, affiliateCodes ...string) (MallOrderPreview, error) {
 	var response APIEnvelope[MallOrderPreview]
 	payload := map[string]any{"items": items}
 	if len(formData) > 0 && len(formData[0]) > 0 { payload["manual_form_data"] = formData[0] }
+	if len(affiliateCodes) > 0 && strings.TrimSpace(affiliateCodes[0]) != "" { payload["affiliate_code"] = strings.TrimSpace(affiliateCodes[0]) }
 	err := c.post(ctx, "/orders/preview", token, payload, &response)
 	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
 	return response.Data, err
@@ -335,10 +336,11 @@ func (c *MallClient) OrderPaymentChannels(ctx context.Context, token, amount str
 	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
 	return response.Data, err
 }
-func (c *MallClient) CreateOrderAndPay(ctx context.Context, token string, items []MallOrderItemInput, channelID uint, useBalance bool, formData ...map[string]map[string]any) (MallCreateAndPayResult, error) {
+func (c *MallClient) CreateOrderAndPay(ctx context.Context, token string, items []MallOrderItemInput, channelID uint, useBalance bool, formData []map[string]map[string]any, affiliateCodes ...string) (MallCreateAndPayResult, error) {
 	var response APIEnvelope[MallCreateAndPayResult]
 	payload := map[string]any{"items": items, "channel_id": channelID, "use_balance": useBalance}
 	if len(formData) > 0 && len(formData[0]) > 0 { payload["manual_form_data"] = formData[0] }
+	if len(affiliateCodes) > 0 && strings.TrimSpace(affiliateCodes[0]) != "" { payload["affiliate_code"] = strings.TrimSpace(affiliateCodes[0]) }
 	err := c.post(ctx, "/orders/create-and-pay", token, payload, &response)
 	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
 	return response.Data, err
