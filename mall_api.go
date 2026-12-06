@@ -173,6 +173,8 @@ type MallLoginResult struct {
 	User MallUserProfile `json:"user"`
 	Token string `json:"token"`
 	ExpiresAt string `json:"expires_at"`
+	InviteRequired bool `json:"invite_required"`
+	InviteTicket string `json:"invite_ticket"`
 }
 
 type MallOrderItem struct {
@@ -331,6 +333,13 @@ func (c *MallClient) TelegramLogin(ctx context.Context, botToken string, user Us
 	if user.Username != "" { payload["username"] = user.Username }
 	var response APIEnvelope[MallLoginResult]
 	err := c.post(ctx, "/auth/telegram/login", "", payload, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return response.Data, err
+}
+
+func (c *MallClient) CompleteInviteRegistration(ctx context.Context, ticket, inviteCode string) (MallLoginResult, error) {
+	var response APIEnvelope[MallLoginResult]
+	err := c.post(ctx, "/auth/invite/complete", "", map[string]string{"invite_ticket": strings.TrimSpace(ticket), "invite_code": strings.TrimSpace(inviteCode)}, &response)
 	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
 	return response.Data, err
 }
