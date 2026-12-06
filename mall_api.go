@@ -122,16 +122,20 @@ type MallPaymentLaunch struct {
 	ExpiresAt string `json:"expires_at"`
 }
 
+type MallFulfillment struct {
+	Type         string          `json:"type"`
+	Status       string          `json:"status"`
+	Payload      string          `json:"payload"`
+	DeliveryData json.RawMessage `json:"delivery_data"`
+}
+
 type MallOrderDetail struct {
-	OrderNo string `json:"order_no"`
-	Status string `json:"status"`
-	Currency string `json:"currency"`
-	TotalAmount string `json:"total_amount"`
-	Fulfillment *struct {
-		Status       string          `json:"status"`
-		Payload      string          `json:"payload"`
-		DeliveryData json.RawMessage `json:"delivery_data"`
-	} `json:"fulfillment"`
+	OrderNo     string             `json:"order_no"`
+	Status      string             `json:"status"`
+	Currency    string             `json:"currency"`
+	TotalAmount string             `json:"total_amount"`
+	Fulfillment *MallFulfillment   `json:"fulfillment"`
+	Children    []MallOrderDetail  `json:"children"`
 }
 type MallWalletAccount struct {
 	Balance string `json:"balance"`
