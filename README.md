@@ -306,6 +306,8 @@ docker compose logs --since=10m
 - 人工交付表单：读取商品的 `manual_form_schema`，并在订单预览和结账流程中提交 `manual_form_data`。
 - 订单、钱包充值、推广返利和礼品卡等业务结果，以商城后端实际响应为准。
 
+详细接口说明：[`docs/api.md`](./docs/api.md)
+
 参考资料：
 - [Dujiao-Next 前端 API 文档](https://dujiao-next.com/api/frontend-api)
 - [Dujiao-Next 项目仓库](https://github.com/dujiaoshop/dujiao-next)
