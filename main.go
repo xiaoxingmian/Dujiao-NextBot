@@ -1579,9 +1579,10 @@ func productStockDisplay(product MallProduct, sku *MallSKU) string {
 		if sku.StockRangeMin!=nil { minValue=sku.StockRangeMin }; if sku.StockRangeMax!=nil { maxValue=sku.StockRangeMax }
 		hidden = hidden || sku.StockQuantityHidden
 	}
-	if value:=stockRangeDisplay(display,minValue,maxValue);value!="" { return value }
 	status:=product.StockStatus
 	if sku!=nil && strings.TrimSpace(sku.StockStatus)!="" { status=sku.StockStatus }
+	if status=="unlimited" || status=="out_of_stock" { return stockStatusDisplay(status) }
+	if value:=stockRangeDisplay(display,minValue,maxValue);value!="" { return value }
 	if display=="hidden" || hidden || (mode!="" && mode!="exact") { return stockStatusDisplay(status) }
 	if sku!=nil { return stockDisplay(productAvailableStock(product,sku)) }
 	return stockDisplay(productAvailableStock(product,nil))
