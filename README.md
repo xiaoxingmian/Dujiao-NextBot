@@ -1,62 +1,82 @@
 # Dujiao-Next Telegram Bot
 
-面向 [Dujiao-Next](https://github.com/dujiaoshop/dujiao-next) 商城的独立 Telegram Bot 集成项目，使用 Go 开发，可通过 Telegram 与商城 API 交互。
+面向 [Dujiao-Next](https://github.com/dujiaoshop/dujiao-next) 商城的独立 Telegram Bot 集成项目，使用 Go 开发，通过 Telegram Bot API 与 Dujiao-Next 商城接口交互。
 
-> 本项目为独立的社区实现，并非 Dujiao-Next 官方付费 Telegram Bot 产品。实际可用功能取决于商城版本、API 配置及支付服务商。
+> 本项目是独立的社区实现，并非 Dujiao-Next 官方付费 Telegram Bot 产品。实际功能取决于商城版本、后台配置、API 可用性及支付服务商。
 
-## 功能
+## ✨ 功能介绍
 
-### 商城首页与语言
-- 首次使用时选择简体中文、繁体中文或英文。
-- 首页展示商城名称、简介、欢迎语及封面图。
-- 配置封面图时，将图片、首页文字和操作按钮合并为一条 Telegram 消息；图片发送失败时回退为文字消息。
-- 展示 Telegram 用户资料、钱包余额、已完成订单数和累计消费。
-- 支持从后台 Channel 配置读取首页展示内容。
+### 1. 首页与语言
+- 首次使用 `/start` 时选择简体中文、繁体中文或 English。
+- 选择语言后进入商城首页。
+- 首页可展示商城名称、简介、欢迎语、封面图。
+- 展示用户钱包余额、已完成订单数和累计消费。
+- 首页封面图片来自后台 Telegram Channel 同步配置中的 `basic.cover_url`；也可使用环境变量 `SHOP_COVER_URL` 作为本地备用配置。
+- 封面图片需为 Telegram 服务器可访问的公开 HTTP/HTTPS 图片地址。图片发送失败时会回退为文字消息。
 
-### 商品与下单
-- 浏览商品分类及分页商品列表。
-- 查看商品详情并选择 SKU。
-- 根据商品的 `manual_form_schema` 动态生成人工交付表单。
+### 2. 商品浏览与下单
+- 浏览商品分类和分页商品列表。
+- 查看商品详情、价格、库存及 SKU。
+- 根据商品的 `manual_form_schema` 动态生成下单资料表单。
 - 支持必填校验，以及文本、电话、邮箱、数字、下拉选择、单选和多选等字段。
-- 保存表单进度和已填写内容，支持上一步、修改及恢复会话。
-- 通过 Dujiao-Next API 获取实时订单预览并创建订单。
-- 支持支付渠道选择；在商城接口支持的情况下使用钱包余额抵扣。
+- 保存填写进度，支持上一步、修改及恢复会话。
+- 调用商城接口获取订单预览并创建订单。
+- 根据商城返回的支付渠道展示支付选项；支持的情况下可使用钱包余额支付。
 
-### 订单、支付与通知
-- 查看订单列表、订单详情和交付内容。
-- 对支持的待支付订单刷新支付状态或重新选择支付方式。
-- 持久化支付到期提醒。
-- 定时检查符合条件的订单状态，并在状态变化时向用户发送 Telegram 通知。
+### 3. 我的订单
+- 查看真实商城订单，支持分页。
+- 支持「全部」「代支付」「已完成」筛选。
+- 订单列表展示商品名称、订单状态、金额和订单号。
+- 点击订单进入订单状态页面，查看订单号、金额和当前状态。
+- 可点击「🔄🔍查看订单状态」重新查询商城最新订单状态。
+- 对支持的待支付订单，可刷新支付状态或重新选择支付方式。
+- 支付提醒任务会持久化检查进度，并在符合条件的订单状态变化时发送 Telegram 通知。
 
-### 钱包与推广
-- 支持钱包余额查询及商城接口提供的钱包支付能力。
-- 支持推广功能激活及推广数据面板，包括推广码、点击、有效订单、转化和佣金等数据。
-- 支持通过已认证的商城接口兑换礼品卡。
+### 4. 钱包与充值
+- 查询商城真实钱包余额。
+- 提供固定金额充值：¥10、¥20、¥50、¥100、¥200、¥500。
+- 支持自定义充值金额，最多两位小数。
+- 充值支付渠道由商城 `/wallet/payment-channels` 接口动态返回，不在 Bot 中写死支付渠道。
+- 支持创建充值订单及查询充值支付状态。
+- 查看钱包交易记录，包含充值、订单支付、退款、余额调整、礼品卡兑换等类型；支持分页。
 
-### 后台 Channel 配置
+### 5. 推广返利
+- 查询推广开通状态，并支持申请开通。
+- 展示联盟 ID、邀请链接、点击数、有效订单、转化率及佣金数据。
+- 支持佣金记录、提现记录和申请提现流程。
+- 支持通过 Bot 邀请链接携带推广码；推广归因和佣金结算以商城后端实际处理结果为准。
+- 提现门槛、可用渠道及最终审核以商城后台规则为准。
+
+### 6. 礼品卡
+- 提供礼品卡兑换入口。
+- 通过商城已认证接口提交兑换请求。
+- 兑换结果和余额变动以商城接口返回为准。
+
+### 7. 后台 Channel 配置与帮助中心
 - 使用商城 Telegram Channel Key 和 Secret 对 Channel API 请求进行签名认证。
-- 定期同步后台 Telegram Bot 配置，并向商城上报心跳。
-- 读取后台配置的商城名称、简介、封面、欢迎语及帮助中心内容。
-- 帮助中心支持标题、介绍、帮助条目启用状态和排序。
-- 根据后台配置生成菜单项；当前支持的菜单动作以代码中的菜单动作映射为准，不能识别的动作不会自动变成可用功能。
+- 定期同步后台 Telegram Bot 配置并上报心跳。
+- 读取后台配置的商城名称、简介、封面、欢迎语、菜单及帮助中心内容。
+- 帮助中心可读取后台设置的标题、介绍、帮助条目、启用状态和排序。
+- 首页菜单按钮由后台配置生成；内置菜单动作以代码中的动作映射为准，不支持的动作不会自动变成可用功能。
+- Mini App 按钮可读取后台 `telegram_auth.mini_app_url` 配置；后台菜单项也可提供独立的 Web App URL。
 - 当前适配器尚未实现授权许可证验证接口，因此日志中的 `license=not_configured` 或 `license=unverified` 不代表许可证已验证通过。
 
-## 环境要求
+## 🧰 环境要求
 
 - Ubuntu、Debian 或其他支持 Docker 的 Linux 系统
 - Docker Engine
-- Docker Compose 插件（`docker compose` 命令）
+- Docker Compose 插件（使用 `docker compose` 命令）
 - Telegram Bot Token（通过 [@BotFather](https://t.me/BotFather) 创建）
 - Dujiao-Next 商城地址
 - Go 1.23 或更高版本（仅本地非 Docker 运行需要）
 
-## 使用 Docker Compose 部署
+## 🚀 Ubuntu VPS 部署（Docker Compose）
 
 以下以 Ubuntu VPS 为例。
 
 ### 1. 安装 Docker
 
-如果服务器尚未安装 Docker，请先按照 [Docker 官方安装文档](https://docs.docker.com/engine/install/) 安装 Docker Engine 和 Compose 插件。
+如果服务器尚未安装 Docker，请参考 [Docker 官方安装文档](https://docs.docker.com/engine/install/) 安装 Docker Engine 和 Compose 插件。
 
 确认安装：
 
@@ -72,7 +92,9 @@ git clone https://github.com/xiaoxingmian/Dujiao-NextBot.git
 cd Dujiao-NextBot
 ```
 
-### 3. 创建环境配置文件
+如果你已经将项目放在 VPS 的 `/opt/dujiao-bot` 目录，可直接进入该目录继续操作。
+
+### 3. 配置环境变量
 
 ```bash
 cp .env.example .env
@@ -93,17 +115,31 @@ SHOP_NAME=
 SHOP_DESCRIPTION=
 SHOP_COVER_URL=
 CURRENCY_SYMBOL=¥
-DATABASE_PATH=/app/data/bot.db
+DATABASE_PATH=./data/bot.db
 ```
 
-说明：
-- `MALL_BASE_URL` 填写商城网站根地址，例如 `https://shop.example.com`，不要在末尾添加 `/api/v1`。
-- `MALL_CHANNEL_KEY` 和 `MALL_CHANNEL_SECRET` 应填写商城后台为 Telegram Channel 集成提供的专用凭据，不是前端 API Token。
-- `BOT_LICENSE_KEY` 为预留授权配置；当前代码尚未实现许可证验证接口。
-- `SHOP_NAME`、`SHOP_DESCRIPTION`、`SHOP_COVER_URL` 是本地展示备用配置。已成功同步的后台配置可覆盖相应展示内容。
-- `SHOP_COVER_URL` 应为 Telegram 服务器可访问的公开 HTTP/HTTPS 图片地址。
-- `DATABASE_PATH` 在 Compose 部署中由容器环境设置为 `/app/data/bot.db`，数据保存在项目目录的 `data` 文件夹。
-- 应妥善保管 `.env`，不要将 Token、Channel Secret 或其他凭据提交到 GitHub。
+变量说明：
+
+| 变量 | 是否必需 | 说明 |
+| --- | --- | --- |
+| `TELEGRAM_BOT_TOKEN` | 是 | 从 @BotFather 获取的 Telegram Bot Token |
+| `MALL_BASE_URL` | 商城功能需要 | Dujiao-Next 商城根地址，例如 `https://shop.example.com` |
+| `MALL_CHANNEL_KEY` | 可选 | 商城后台 Telegram Channel 专用 Key |
+| `MALL_CHANNEL_SECRET` | 可选 | 商城后台 Telegram Channel 专用 Secret |
+| `BOT_LICENSE_KEY` | 预留 | 授权配置；当前适配器未实现许可证验证接口 |
+| `SHOP_NAME` | 可选 | 商城名称备用值 |
+| `SHOP_DESCRIPTION` | 可选 | 商城简介备用值 |
+| `SHOP_COVER_URL` | 可选 | 公开可访问的封面图片备用地址 |
+| `CURRENCY_SYMBOL` | 可选 | 货币符号，默认 `¥` |
+| `DATABASE_PATH` | 可选 | SQLite 数据库路径；Docker Compose 中容器使用 `/app/data/bot.db` |
+
+注意：
+- `MALL_BASE_URL` 填写商城网站根地址，不要在末尾添加 `/api/v1`。
+- `MALL_CHANNEL_KEY` 和 `MALL_CHANNEL_SECRET` 必须使用商城后台为 Telegram Channel 集成提供的专用凭据，不是前端 API Token。
+- `SHOP_NAME`、`SHOP_DESCRIPTION`、`SHOP_COVER_URL` 是本地备用配置；成功同步的后台配置可覆盖相应展示内容。
+- 首页封面图优先检查后台 Channel 配置的 `basic.cover_url` 是否有值，以及该图片链接能否被 Telegram 从公网访问。
+- Docker Compose 会将项目的 `./data` 目录挂载到容器的 `/app/data`，数据库保存在该持久化目录。
+- 不要将 `.env`、Token 或 Secret 提交到 GitHub。
 
 ### 4. 启动机器人
 
@@ -111,15 +147,13 @@ DATABASE_PATH=/app/data/bot.db
 docker compose up -d --build
 ```
 
-### 5. 查看运行日志
+### 5. 查看日志
 
 ```bash
 docker compose logs -f --tail=100
 ```
 
-正常启动时应能看到 Telegram Bot 启动日志。配置了 Channel 凭据且认证成功时，还会看到 Channel 认证、配置版本和心跳上报信息。
-
-按 `Ctrl+C` 可以退出日志查看，不会停止容器。
+按 `Ctrl+C` 只会退出日志查看，不会停止容器。
 
 ### 6. 更新机器人
 
@@ -131,7 +165,7 @@ git pull --ff-only
 docker compose up -d --build
 ```
 
-如果项目放在其他目录，请将上面的路径替换为实际目录。
+如果项目放在其他目录，请替换为实际路径。更新前建议先备份数据库。
 
 ### 7. 停止机器人
 
@@ -139,64 +173,31 @@ docker compose up -d --build
 docker compose down
 ```
 
-此命令不会删除项目目录中的 `data` 数据。不要随意删除该目录，否则可能丢失用户设置、会话和提醒记录。
+此命令不会删除项目目录中的 `data` 数据。不要随意删除该目录，否则可能丢失用户语言、会话和提醒记录。
 
-## 本地运行（不使用 Docker）
-
-```bash
-git clone https://github.com/xiaoxingmian/Dujiao-NextBot.git
-cd Dujiao-NextBot
-cp .env.example .env
-```
-
-根据实际环境设置环境变量。程序直接读取进程环境变量，不会自动加载本地 `.env` 文件。可使用 shell 导入：
+### 8. 重启机器人
 
 ```bash
-set -a
-. ./.env
-set +a
-go mod download
-go run .
+docker compose restart
 ```
 
-默认 SQLite 数据库路径为 `./data/bot.db`。请确保运行用户有权限创建和写入该目录，并在重启或升级时保留数据目录。
+## 🖥️ 后台配置说明
 
-## 环境变量
+### 首页与封面
+在 Dujiao-Next 后台的 Telegram Channel 配置中维护首页内容。首页封面对应同步配置字段 `basic.cover_url`。建议使用完整的 HTTPS 图片地址，并确认无需登录即可公开访问。
 
-| 变量 | 是否必需 | 说明 |
-| --- | --- | --- |
-| `TELEGRAM_BOT_TOKEN` | 是 | 从 @BotFather 获取的 Telegram Bot Token |
-| `MALL_BASE_URL` | 商城功能需要 | Dujiao-Next 商城根地址，例如 `https://shop.example.com` |
-| `MALL_CHANNEL_KEY` | 可选 | 后台 Telegram Channel 专用 Key |
-| `MALL_CHANNEL_SECRET` | 可选 | 后台 Telegram Channel 专用 Secret |
-| `BOT_LICENSE_KEY` | 可选/预留 | 授权配置；当前适配器未实现许可证验证 |
-| `SHOP_NAME` | 可选 | 商城名称备用值 |
-| `SHOP_DESCRIPTION` | 可选 | 商城简介备用值 |
-| `SHOP_COVER_URL` | 可选 | 公开可访问的封面图片地址 |
-| `CURRENCY_SYMBOL` | 可选 | 货币符号，默认 `¥` |
-| `DATABASE_PATH` | 可选 | SQLite 文件路径；Compose 中固定使用 `/app/data/bot.db` |
+### 菜单与帮助中心
+- 在后台配置 Telegram Bot 菜单项目、按钮标题和动作。
+- 帮助中心标题、介绍和帮助条目由后台配置同步。
+- 帮助条目可配置启用状态和显示顺序。
+- 只有代码已映射的内置菜单动作才会触发 Bot 对应功能。
 
-## Channel API 说明
+### Mini App
+在后台 Telegram 认证配置中设置 `telegram_auth.mini_app_url`。后台菜单项使用 Web App 动作且没有单独 URL 时，Bot 会尝试使用该配置作为 Mini App 地址。
 
-当以下三个变量均已设置时，程序会启用 Channel 客户端：
+## 🗄️ SQLite 数据备份
 
-- `MALL_BASE_URL`
-- `MALL_CHANNEL_KEY`
-- `MALL_CHANNEL_SECRET`
-
-客户端通过商城 Channel API 获取 Telegram Bot 配置，并定期上报心跳。请求使用 Channel Key、Unix 时间戳和 HMAC-SHA256 签名。
-
-若日志显示 Channel 认证失败，请检查：
-1. 商城域名是否正确，且 VPS 能访问。
-2. Key 和 Secret 是否来自商城后台的 Telegram Channel 配置。
-3. 商城服务端是否已启用对应 Channel API。
-4. VPS 系统时间是否准确。
-
-配置同步成功不等于许可证验证成功。当前适配器没有实现许可证验证端点，不应将心跳成功理解为授权已通过。
-
-## 数据与备份
-
-Docker Compose 将主机目录 `./data` 挂载到容器的 `/app/data`。SQLite 数据库和运行状态保存在该目录中。
+Docker Compose 将主机目录 `./data` 挂载到容器的 `/app/data`。数据库和 Bot 运行状态保存在该目录。
 
 建议定期备份：
 
@@ -206,54 +207,92 @@ mkdir -p backups
 cp data/bot.db "backups/bot-$(date +%Y%m%d-%H%M%S).db"
 ```
 
-备份文件同样包含用户及订单会话相关数据，应限制访问权限并妥善保存。
+备份文件包含用户资料、登录凭据及会话等敏感数据，请限制文件权限并妥善保管。迁移服务器时，应在停止 Bot 或使用 SQLite 一致性备份方式后再复制数据库。
 
-## 常见问题
+## ❓ 常见问题与故障排查
 
 ### 容器启动后立即退出
-查看日志：
 
 ```bash
 docker compose logs --tail=100
 ```
 
-### 编译失败
-先确认代码已更新，再重新构建：
+检查日志中的环境变量缺失、数据库路径和配置错误。
+
+### 更新后编译失败
 
 ```bash
 git pull --ff-only
 docker compose build --no-cache
 ```
 
-请根据日志中的具体 Go 文件和行号定位错误，不要通过删除功能代码来绕过编译错误。
+根据日志中的 Go 文件和行号定位问题，不要直接删除功能代码绕过编译错误。
 
-### 封面图片不显示
-- 图片地址必须能被 Telegram 服务器从公网访问。
-- 检查后台封面配置是否为空或为无效路径。
-- 相对路径需要以商城根地址为基础补全；完整 HTTP/HTTPS 地址应保持原样。
-- 查看发送日志中的 Telegram API 错误信息。
+### Bot 无法连接商城
+
+检查：
+1. `MALL_BASE_URL` 是否为商城根地址。
+2. VPS 是否能通过 HTTPS 访问商城。
+3. 商城 API 是否正常，以及当前商城版本是否提供对应接口。
+4. Bot 是否已完成用户登录授权。
 
 ### Channel 配置无法同步
-确认 `MALL_BASE_URL`、`MALL_CHANNEL_KEY`、`MALL_CHANNEL_SECRET` 已正确填写，并查看：
+
+确认 `MALL_BASE_URL`、`MALL_CHANNEL_KEY`、`MALL_CHANNEL_SECRET` 正确，并查看：
 
 ```bash
 docker compose logs --tail=100 | grep -i channel
 ```
 
-### 数据库无法写入
-确认主机上的 `data` 目录存在，并且容器运行用户有权限读写。不要在未备份数据库的情况下删除数据目录。
+同时检查 VPS 系统时间是否准确。Channel 认证成功和心跳正常不等于许可证验证成功。
 
-## API 集成
+### 首页封面图不显示
 
-本项目通过 Dujiao-Next 前端 API（`/api/v1`）与商城交互，用户认证流程使用 Telegram 登录相关凭据。商品人工表单从商品的 `manual_form_schema` 读取，并在订单预览及结账流程中提交 `manual_form_data`。
+- 检查后台同步配置的 `basic.cover_url` 是否为空。
+- 检查图片 URL 是否为完整的 HTTP/HTTPS 地址。
+- 确认 Telegram 服务器可从公网直接访问图片，无需登录、Cookie 或内网代理。
+- 检查图片格式和 Telegram API 返回的错误日志。
+- 如果后台没有配置封面，可在 `.env` 中设置 `SHOP_COVER_URL` 作为备用值。
+
+### 钱包充值渠道没有显示
+
+充值渠道由商城接口动态返回。请确认商城后台已启用支付渠道，并检查商城接口及 Bot 日志；Bot 不会凭空创建支付渠道。
+
+### 数据库无法打开或写入
+
+确认主机上的 `data` 目录存在且容器有权限读写：
+
+```bash
+mkdir -p data
+docker compose logs --tail=100
+```
+
+不要在没有备份的情况下删除或覆盖数据库文件。
+
+### 查看最近错误日志
+
+```bash
+docker compose logs --since=10m
+```
+
+## 🔌 API 集成说明
+
+项目通过 Dujiao-Next 前端 API（`/api/v1`）及独立的 Telegram Channel API 与商城交互：
+
+- 前端 API：商品分类、商品详情、订单查询、钱包余额、钱包交易记录、支付渠道等公开或用户认证接口。
+- Channel API：使用 Channel Key、Secret 和 HMAC-SHA256 签名进行后台配置同步、心跳等集成操作。
+- 人工交付表单：读取商品的 `manual_form_schema`，并在订单预览和结账流程中提交 `manual_form_data`。
+- 订单、钱包充值、推广返利和礼品卡等业务结果，以商城后端实际响应为准。
 
 参考资料：
 - [Dujiao-Next 前端 API 文档](https://dujiao-next.com/api/frontend-api)
 - [Dujiao-Next 项目仓库](https://github.com/dujiaoshop/dujiao-next)
 
-不同商城版本、服务端配置及支付渠道可能存在差异。若某个接口不可用，或商城要求 CAPTCHA 等额外验证，相关操作可能需要在商城网页端完成。
+不同商城版本、服务端配置和支付渠道可能存在差异。若接口不可用，或商城要求 CAPTCHA 等额外验证，相关操作可能需要在商城网页端完成。
 
-## 开发与检查
+## 🧪 开发与检查
+
+本地开发环境需要 Go 1.23 或更高版本：
 
 ```bash
 gofmt -w .
@@ -261,17 +300,18 @@ go test ./...
 go build ./...
 ```
 
-## 安全提示
+## 🔐 安全提示
 
-- 不要将 `.env`、Telegram Token、Channel Secret、许可证密钥或用户 Token 提交到公开仓库。
-- 生产环境使用 HTTPS。
-- 限制 VPS、数据库文件和备份文件的访问权限。
-- 定期备份 `data` 目录，并验证备份可恢复。
-- 不要在公开截图或日志中泄露认证凭据。
+- 不要将 `.env`、Telegram Bot Token、Channel Secret、用户 Token 或其他认证凭据提交到公开仓库。
+- 生产环境建议使用 HTTPS。
+- 限制 VPS SSH、数据库文件和备份文件的访问权限。
+- 定期备份 `data` 目录，并确认备份可以恢复。
+- 公开日志或截图前，先检查并遮挡 Token、用户信息和订单隐私数据。
+- 请勿将生产数据库和备份文件放入公开 Web 目录。
 
 ## 免责声明
 
-本项目为独立社区实现，与 Dujiao-Next 官方付费 Telegram Bot 产品无隶属或授权关系。使用者需自行确认商城 API、支付服务和相关业务流程符合适用法律及服务条款。
+本项目为独立社区实现，与 Dujiao-Next 官方付费 Telegram Bot 产品无隶属或授权关系。使用者需自行确认商城 API、支付服务及相关业务流程符合适用法律和服务条款。
 
 ## 许可证
 
