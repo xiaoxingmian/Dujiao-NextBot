@@ -233,8 +233,8 @@ type MallSKU struct {
 
 type MallMemberLevelPrice struct {
 	MemberLevelID int64 `json:"member_level_id"`
+	SKUID uint `json:"sku_id"`
 	PriceAmount string `json:"price_amount"`
-	MemberPriceAmount string `json:"member_price_amount"`
 }
 type MallProduct struct {
 	ID uint `json:"id"`
@@ -247,6 +247,7 @@ type MallProduct struct {
 	StockRangeMin *int `json:"stock_range_min"`
 	StockRangeMax *int `json:"stock_range_max"`
 	StockQuantityHidden bool `json:"stock_quantity_hidden"`
+	PaymentChannelIDs []uint `json:"payment_channel_ids"`
 	CategoryID           int64             `json:"category_id"`
 	Slug                 string            `json:"slug"`
 	Title                map[string]string `json:"title"`
