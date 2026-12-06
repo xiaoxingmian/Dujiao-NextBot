@@ -413,6 +413,27 @@ func (c *MallClient) OpenAffiliate(ctx context.Context, token string) error {
 	return err
 }
 
+func (c *MallClient) AffiliateRecords(ctx context.Context, token, kind string, page, pageSize int) ([]map[string]any, Pagination, error) {
+	endpoint := "/affiliate/commissions"
+	if kind == "withdraws" { endpoint = "/affiliate/withdraws" }
+	query := url.Values{"page": {strconv.Itoa(page)}, "page_size": {strconv.Itoa(pageSize)}}
+	var response APIEnvelope[[]map[string]any]
+	err := c.request(ctx, http.MethodGet, endpoint, query, token, nil, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	pagination := Pagination{}
+	if response.Pagination != nil { pagination = *response.Pagination }
+	return response.Data, pagination, err
+}
+
+func (c *MallClient) ApplyAffiliateWithdraw(ctx context.Context, token, amount, channel, account string) error {
+	var response APIEnvelope[json.RawMessage]
+	err := c.post(ctx, "/affiliate/withdraws", token, map[string]string{
+		"amount": strings.TrimSpace(amount), "channel": strings.TrimSpace(channel), "account": strings.TrimSpace(account),
+	}, &response)
+	if err == nil && response.StatusCode != 0 { err = fmt.Errorf("Dujiao-Next API: %s", response.Message) }
+	return err
+}
+
 func (c *MallClient) SiteConfig(ctx context.Context) (MallSiteConfig, error) {
 	var response APIEnvelope[MallSiteConfig]
 	err := c.get(ctx, "/public/config", nil, &response)
