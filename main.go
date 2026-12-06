@@ -2047,6 +2047,7 @@ func (b *Bot) checkProductOrder(ctx context.Context, chatID int64, lang string, 
 	if session.OrderNo==""{b.sendText(ctx,chatID,localized(lang,"order_no_payment_info"));return}
 	if session.PaymentID>0{if err:=b.mall.CaptureOrderPayment(ctx,b.getMallToken(userID),session.PaymentID);err!=nil{log.Printf("capture order payment: %v",err)}}
 	order,err:=b.mall.OrderDetail(ctx,b.getMallToken(userID),session.OrderNo);if err!=nil{log.Printf("fetch order detail: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
+	if order.Status!="pending_payment" { var paymentMessageID int; _=b.db.QueryRow("SELECT payment_message_id FROM purchase_sessions WHERE id=?",sessionID).Scan(&paymentMessageID); b.deleteMessage(ctx,chatID,paymentMessageID); _,_=b.db.Exec("UPDATE purchase_sessions SET payment_message_id=0 WHERE id=?",sessionID) }
 	message:=fmt.Sprintf("%s\n\n%s: %s\n%s: %s\n%s: %s %s",localized(lang,"order_status_updated"),localized(lang,"order_number"),order.OrderNo,localized(lang,"order_status"),order.Status,localized(lang,"total_amount"),order.TotalAmount,order.Currency)
 	if order.Fulfillment!=nil&&order.Fulfillment.Payload!=""{message+="\n\n"+localized(lang,"delivery_content")+":\n"+order.Fulfillment.Payload}
 	rows := [][]InlineKeyboardButton{}
