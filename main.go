@@ -1770,6 +1770,7 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 			label:=localized(lang,"pay_with_wallet")
 			if balanceValue<totalValue { label += "（"+localized(lang,"wallet_insufficient")+"）" }
 			rows = append(rows, []InlineKeyboardButton{{Text:label,CallbackData:fmt.Sprintf("purchase:wallet:%d",sessionID)}})
+			if balanceValue<totalValue && len(channels)==0 { rows = append(rows, []InlineKeyboardButton{{Text:localized(lang,"go_recharge"),CallbackData:"menu:recharge"}}) }
 		}
 	}
 	for _,ch:=range channels{if ch.ID==0{continue};name:=strings.TrimSpace(ch.Name);if name==""{name=ch.ProviderType+"/"+ch.ChannelType};rows=append(rows,[]InlineKeyboardButton{{Text:name,CallbackData:fmt.Sprintf("purchase:channel:%d:%d",sessionID,ch.ID)}})}
