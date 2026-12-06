@@ -222,6 +222,11 @@ type MallSKU struct {
 	AutoStockAvailable int `json:"auto_stock_available"`
 	UpstreamStock int `json:"upstream_stock"`
 	StockStatus string `json:"stock_status"`
+	StockDisplayMode string `json:"stock_display_mode"`
+	StockDisplay string `json:"stock_display"`
+	StockRangeMin *int `json:"stock_range_min"`
+	StockRangeMax *int `json:"stock_range_max"`
+	StockQuantityHidden bool `json:"stock_quantity_hidden"`
 	IsSoldOut bool `json:"is_sold_out"`
 	IsActive bool `json:"is_active"`
 }
@@ -238,6 +243,11 @@ type MallProduct struct {
 	MemberPrices []MallMemberLevelPrice `json:"member_prices"`
 	PromotionPriceAmount string `json:"promotion_price_amount"`
 	StockStatus string `json:"stock_status"`
+	StockDisplayMode string `json:"stock_display_mode"`
+	StockDisplay string `json:"stock_display"`
+	StockRangeMin *int `json:"stock_range_min"`
+	StockRangeMax *int `json:"stock_range_max"`
+	StockQuantityHidden bool `json:"stock_quantity_hidden"`
 	PurchaseType string `json:"purchase_type"`
 	CategoryID           int64             `json:"category_id"`
 	Slug                 string            `json:"slug"`
