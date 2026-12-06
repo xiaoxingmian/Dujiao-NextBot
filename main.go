@@ -812,6 +812,38 @@ func (b *Bot) getAffiliateAttribution(userID int64) string {
 	return strings.TrimSpace(code)
 }
 
+func pageText(lang, key string) string {
+	dict := map[string]map[string]string{
+		"zh-CN": {
+			"orders_title":"📦 我的订单","orders_empty":"暂无订单记录","orders_all":"全部","orders_pending":"代支付","orders_completed":"已完成",
+			"wallet_title":"💰 我的钱包","wallet_balance":"余额","wallet_recharge":"💳充值","wallet_transactions":"📝查看交易记录",
+			"affiliate_title":"📣 推广返利","affiliate_not_open":"你还没有开通推广返利，开通后可获得专属邀请链接和订单返利。\n开通后，你的朋友通过你的 Bot 邀请链接下单，订单会自动归因到你。",
+			"affiliate_open":"🚀立即开通","affiliate_id":"联盟ID","affiliate_link":"邀请链接","affiliate_clicks":"👆 点击数","affiliate_orders":"📦 有效订单","affiliate_conversion":"📈 转化率","affiliate_pending":"⏳ 待确认佣金","affiliate_available":"💰 可提现佣金","affiliate_withdrawn":"✅ 已提现佣金","affiliate_min":"提现门槛","affiliate_channels":"可用渠道","affiliate_share_tip":"把上面的链接转发给好友，对方通过这个 Bot 下单后，你会获得对应订单返利。",
+			"affiliate_commissions":"🧾佣金记录","affiliate_withdraws":"🏦提现记录","affiliate_share":"📨分享邀请链接","affiliate_withdraw":"💸申请提现",
+			"back_home":"≪返回主菜单","switch_language":"🌐切换语言",
+		},
+		"zh-TW": {
+			"orders_title":"📦 我的訂單","orders_empty":"暫無訂單記錄","orders_all":"全部","orders_pending":"待付款","orders_completed":"已完成",
+			"wallet_title":"💰 我的錢包","wallet_balance":"餘額","wallet_recharge":"💳儲值","wallet_transactions":"📝查看交易紀錄",
+			"affiliate_title":"📣 推廣返利","affiliate_not_open":"你尚未開通推廣返利，開通後即可獲得專屬邀請連結及訂單返利。\n朋友透過你的 Bot 邀請連結下單後，訂單會自動歸因於你。",
+			"affiliate_open":"🚀立即開通","affiliate_id":"聯盟 ID","affiliate_link":"邀請連結","affiliate_clicks":"👆 點擊數","affiliate_orders":"📦 有效訂單","affiliate_conversion":"📈 轉換率","affiliate_pending":"⏳ 待確認佣金","affiliate_available":"💰 可提現佣金","affiliate_withdrawn":"✅ 已提現佣金","affiliate_min":"提現門檻","affiliate_channels":"可用渠道","affiliate_share_tip":"將上方連結分享給好友，對方透過此 Bot 下單後，你即可獲得相應訂單返利。",
+			"affiliate_commissions":"🧾佣金紀錄","affiliate_withdraws":"🏦提現紀錄","affiliate_share":"📨分享邀請連結","affiliate_withdraw":"💸申請提現",
+			"back_home":"≪返回主選單","switch_language":"🌐切換語言",
+		},
+		"en-US": {
+			"orders_title":"📦 My orders","orders_empty":"No orders yet","orders_all":"All","orders_pending":"Pending payment","orders_completed":"Completed",
+			"wallet_title":"💰 My wallet","wallet_balance":"Balance","wallet_recharge":"💳Recharge","wallet_transactions":"📝Transaction history",
+			"affiliate_title":"📣 Affiliate rewards","affiliate_not_open":"You have not enabled affiliate rewards yet. Enable it to get your personal referral link and earn order commissions.\nWhen friends place orders through your Bot referral link, their orders will be attributed to you.",
+			"affiliate_open":"🚀Enable now","affiliate_id":"Affiliate ID","affiliate_link":"Referral link","affiliate_clicks":"👆 Clicks","affiliate_orders":"📦 Valid orders","affiliate_conversion":"📈 Conversion rate","affiliate_pending":"⏳ Pending commission","affiliate_available":"💰 Available commission","affiliate_withdrawn":"✅ Withdrawn commission","affiliate_min":"Minimum withdrawal","affiliate_channels":"Available channels","affiliate_share_tip":"Share the link above with friends. You will earn commissions when they place orders through this Bot.",
+			"affiliate_commissions":"🧾Commission history","affiliate_withdraws":"🏦Withdrawal history","affiliate_share":"📨Share referral link","affiliate_withdraw":"💸Request withdrawal",
+			"back_home":"≪Back to main menu","switch_language":"🌐Change language",
+		},
+	}
+	if m, ok := dict[lang]; ok { if v, ok := m[key]; ok { return v } }
+	if v, ok := dict["zh-CN"][key]; ok { return v }
+	return key
+}
+
 func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, userID int64) {
 	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
 	token := b.getMallToken(userID)
@@ -819,25 +851,28 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 	d, err := b.mall.AffiliateDashboard(ctx, token)
 	if err != nil { log.Printf("load affiliate dashboard: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	if !d.Opened {
-		message := "📣 推广返利\n\n你还没有开通推广返利，开通后可获得专属邀请链接和订单返利。\n开通后，你的朋友通过你的 Bot 邀请链接下单，订单会自动归因到你。"
+		message := pageText(lang, "affiliate_title") + "\n\n" + pageText(lang, "affiliate_not_open")
 		markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
-			{{Text: "🚀立即开通", CallbackData: "affiliate:open"}},
-			{{Text: "≪返回主菜单", CallbackData: "menu:home"}},
-			{{Text: "🌐切换语言", CallbackData: "menu:language"}},
+			{{Text: pageText(lang, "affiliate_open"), CallbackData: "affiliate:open"}},
+			{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}},
+			{{Text: pageText(lang, "switch_language"), CallbackData: "menu:language"}},
 		}}
 		_ = b.send(ctx, chatID, message, markup)
 		return
 	}
 	link := b.affiliateURL(d)
 	if b.username != "" && d.AffiliateCode != "" { link = fmt.Sprintf("https://t.me/%s?start=aff_%s", b.username, d.AffiliateCode) }
-	message := fmt.Sprintf("📣 推广返利\n\n联盟ID: %s\n\n邀请链接: %s\n\n👆 点击数: %d\n📦 有效订单: %d\n📈 转化率: %.2f%%\n⏳ 待确认佣金: ¥%s\n💰 可提现佣金: ¥%s\n✅ 已提现佣金: ¥%s\n\n提现门槛: ¥100.00，可用渠道: USDT / 支付宝\n\n把上面的链接转发给好友，对方通过这个 Bot 下单后，你会获得对应订单返利。",
-		d.AffiliateCode, link, d.ClickCount, d.ValidOrderCount, d.ConversionRate, d.PendingCommission, d.AvailableCommission, d.WithdrawnCommission)
+	message := fmt.Sprintf("%s\n\n%s: %s\n\n%s: %s\n\n%s: %d\n%s: %d\n%s: %.2f%%\n%s: ¥%s\n%s: ¥%s\n%s: ¥%s\n\n%s: ¥100.00, %s: USDT / Alipay\n\n%s",
+		pageText(lang,"affiliate_title"), pageText(lang,"affiliate_id"), d.AffiliateCode, pageText(lang,"affiliate_link"), link,
+		pageText(lang,"affiliate_clicks"), d.ClickCount, pageText(lang,"affiliate_orders"), d.ValidOrderCount, pageText(lang,"affiliate_conversion"), d.ConversionRate,
+		pageText(lang,"affiliate_pending"), d.PendingCommission, pageText(lang,"affiliate_available"), d.AvailableCommission, pageText(lang,"affiliate_withdrawn"), d.WithdrawnCommission,
+		pageText(lang,"affiliate_min"), pageText(lang,"affiliate_channels"), pageText(lang,"affiliate_share_tip"))
 	rows := [][]InlineKeyboardButton{
-		{{Text: "🧾佣金记录", CallbackData: "affiliate:commissions"}, {Text: "🏦提现记录", CallbackData: "affiliate:withdraws"}},
-		{{Text: "📨分享邀请链接", CallbackData: "affiliate:share"}},
-		{{Text: "💸申请提现", CallbackData: "affiliate:withdraw"}},
-		{{Text: "≪返回主菜单", CallbackData: "menu:home"}},
-		{{Text: "🌐切换语言", CallbackData: "menu:language"}},
+		{{Text: pageText(lang, "affiliate_commissions"), CallbackData: "affiliate:commissions"}, {Text: pageText(lang, "affiliate_withdraws"), CallbackData: "affiliate:withdraws"}},
+		{{Text: pageText(lang, "affiliate_share"), CallbackData: "affiliate:share"}},
+		{{Text: pageText(lang, "affiliate_withdraw"), CallbackData: "affiliate:withdraw"}},
+		{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}},
+		{{Text: pageText(lang, "switch_language"), CallbackData: "menu:language"}},
 	}
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
 }
@@ -947,10 +982,10 @@ func (b *Bot) sendWallet(ctx context.Context, chatID int64, lang string, user Us
 		}
 	}
 	_ = profile
-	message := fmt.Sprintf("💰 我的钱包\n\n余额: %s%s", currency, account.Balance)
+	message := fmt.Sprintf("%s\n\n%s: %s%s", pageText(lang, "wallet_title"), pageText(lang, "wallet_balance"), currency, account.Balance)
 	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
-		{{Text: "💳充值", CallbackData: "menu:recharge"}},
-		{{Text: "📝查看交易记录", CallbackData: "wallet:transactions"}},
+		{{Text: pageText(lang, "wallet_recharge"), CallbackData: "menu:recharge"}},
+		{{Text: pageText(lang, "wallet_transactions"), CallbackData: "wallet:transactions"}},
 		{{Text: "≪返回主菜单", CallbackData: "menu:home"}},
 		{{Text: "🌐切换语言", CallbackData: "menu:language"}},
 	}}
@@ -1198,9 +1233,9 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 		return
 	}
 	var message strings.Builder
-	message.WriteString("📦 我的订单")
+	message.WriteString(pageText(lang, "orders_title"))
 	if len(orders) == 0 {
-		message.WriteString("\n\n暂无订单记录")
+		message.WriteString("\n\n" + pageText(lang, "orders_empty"))
 	} else {
 		for _, order := range orders {
 			currency := strings.TrimSpace(order.Currency)
@@ -1216,9 +1251,9 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 		}
 	}
 	rows := [][]InlineKeyboardButton{{
-		{Text: "全部", CallbackData: "orders:filter:all:1"},
-		{Text: "代支付", CallbackData: "orders:filter:pending_payment:1"},
-		{Text: "已完成", CallbackData: "orders:filter:completed:1"},
+		{Text: pageText(lang, "orders_all"), CallbackData: "orders:filter:all:1"},
+		{Text: pageText(lang, "orders_pending"), CallbackData: "orders:filter:pending_payment:1"},
+		{Text: pageText(lang, "orders_completed"), CallbackData: "orders:filter:completed:1"},
 	}}
 	for _, order := range orders {
 		label := orderProductNames(order.Items, lang)
@@ -1229,8 +1264,8 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "‹", CallbackData: fmt.Sprintf("orders:page:%s:%d", ordersStatusKey(status), page-1)}) }
 	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("orders:page:%s:%d", ordersStatusKey(status), page+1)}) }
 	if len(nav) > 0 { rows = append(rows, nav) }
-	rows = append(rows, []InlineKeyboardButton{{Text: "≪返回主菜单", CallbackData: "menu:home"}})
-	rows = append(rows, []InlineKeyboardButton{{Text: "🌐切换语言", CallbackData: "menu:language"}})
+	rows = append(rows, []InlineKeyboardButton{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}})
+	rows = append(rows, []InlineKeyboardButton{{Text: pageText(lang, "switch_language"), CallbackData: "menu:language"}})
 	payload := map[string]any{"chat_id": chatID, "text": message.String(), "parse_mode": "HTML"}
 	if len(rows) > 0 { payload["reply_markup"] = ReplyMarkup{InlineKeyboard: rows} }
 	if err := b.api(ctx, "sendMessage", payload, nil); err != nil { log.Printf("send orders: %v", err) }
