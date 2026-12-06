@@ -3,6 +3,8 @@ WORKDIR /src
 COPY go.mod ./
 RUN go mod download
 COPY . .
+# Generate go.sum when the repository does not yet contain one.
+RUN go mod tidy
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/dujiao-next-bot .
 
 FROM alpine:3.21
