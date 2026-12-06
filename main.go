@@ -310,7 +310,7 @@ func (b *Bot) processPaymentReminders(ctx context.Context) {
 	rows, err := b.db.Query(`SELECT id,telegram_id,payment_chat_id,order_no,payment_id,payment_expires_at,payment_reminder_stage,payment_last_status,manual_delivery,delivery_notified
 		FROM purchase_sessions
 		WHERE order_no<>'' AND payment_chat_id<>0 AND payment_last_status<>'canceled'
-		AND ((manual_delivery=0 AND payment_last_status NOT IN ('completed','canceled')) OR (manual_delivery=1 AND delivery_notified=0))
+		AND (payment_last_status NOT IN ('completed','canceled') OR (delivery_notified=0 AND payment_last_status='completed'))
 		AND (payment_next_check_at=0 OR payment_next_check_at<=?)
 		ORDER BY payment_next_check_at ASC,id ASC LIMIT ?`, now.Unix(), paymentCheckBatchSize)
 	if err != nil { log.Printf("load payment reminders: %v", err); return }
@@ -355,12 +355,11 @@ func (b *Bot) processPaymentReminders(ctx context.Context) {
 			}
 			// Manual orders may become completed before the administrator attaches
 			// fulfillment data. Keep polling until the result is actually delivered.
-			if item.manualDelivery == 1 && item.deliveryNotified == 0 {
+			if item.deliveryNotified == 0 {
 				sections := collectOrderDeliveries(order, lang)
 				if len(sections) > 0 {
-					message := fmt.Sprintf("✅ %s\n\n%s: %s\n%s\n\n%s", localized(lang, "manual_delivery_completed"), localized(lang, "order_number"), order.OrderNo, strings.Join(sections, "\n\n"), localized(lang, "manual_delivery_order_tip"))
 					markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:localized(lang,"order_details"),CallbackData:fmt.Sprintf("purchase:check:%d",item.sessionID)}}}}
-					if err := b.send(ctx,item.chatID,message,markup); err != nil { log.Printf("send manual delivery result for %s: %v",item.orderNo,err); continue }
+					if err := b.sendDeliveryResult(ctx,item.chatID,lang,order.OrderNo,sections,markup); err != nil { log.Printf("send fulfillment result for %s: %v",item.orderNo,err); continue }
 					_,_ = b.db.Exec("UPDATE purchase_sessions SET delivery_notified=1 WHERE id=?",item.sessionID)
 				}
 			}
@@ -2132,14 +2131,17 @@ func (b *Bot) checkProductOrder(ctx context.Context, chatID int64, lang string, 
 	order,err:=b.mall.OrderDetail(ctx,b.getMallToken(userID),session.OrderNo);if err!=nil{log.Printf("fetch order detail: %v",err);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	if order.Status!="pending_payment" { var paymentMessageID int; _=b.db.QueryRow("SELECT payment_message_id FROM purchase_sessions WHERE id=?",sessionID).Scan(&paymentMessageID); b.deleteMessage(ctx,chatID,paymentMessageID); _,_=b.db.Exec("UPDATE purchase_sessions SET payment_message_id=0 WHERE id=?",sessionID) }
 	message:=fmt.Sprintf("%s\n\n%s: %s\n%s: %s\n%s: %s %s",localized(lang,"order_status_updated"),localized(lang,"order_number"),order.OrderNo,localized(lang,"order_status"),order.Status,localized(lang,"total_amount"),order.TotalAmount,order.Currency)
-	if order.Fulfillment!=nil&&order.Fulfillment.Payload!=""{message+="\n\n"+localized(lang,"delivery_content")+":\n"+order.Fulfillment.Payload}
+	sections := collectOrderDeliveries(order,lang)
 	rows := [][]InlineKeyboardButton{}
 	if order.Status == "pending_payment" {
 		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "retry_payment"), CallbackData: fmt.Sprintf("purchase:retry:%d", sessionID)}})
 		rows = append(rows, []InlineKeyboardButton{{Text: "❌取消订单", CallbackData: fmt.Sprintf("purchase:cancel:%d", sessionID)}})
 	}
 	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "orders"), CallbackData: "menu:orders"}, {Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
-	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
+	markup:=ReplyMarkup{InlineKeyboard:rows}
+	if len(sections)>0 {
+		if err:=b.sendDeliveryResult(ctx,chatID,lang,order.OrderNo,sections,markup);err==nil { _,_=b.db.Exec("UPDATE purchase_sessions SET delivery_notified=1 WHERE id=?",sessionID) } else { log.Printf("send order delivery result: %v",err) }
+	} else { _ = b.send(ctx, chatID, message, markup) }
 }
 
 func (b *Bot) cancelProductOrder(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
