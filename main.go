@@ -162,6 +162,7 @@ func main() {
 		"ALTER TABLE purchase_sessions ADD COLUMN payment_chat_id INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE purchase_sessions ADD COLUMN payment_reminder_stage INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE purchase_sessions ADD COLUMN payment_last_status TEXT NOT NULL DEFAULT ''",
+		"ALTER TABLE purchase_sessions ADD COLUMN payment_next_check_at INTEGER NOT NULL DEFAULT 0",
 	} {
 		if _, err := db.Exec(migration); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			log.Printf("purchase session migration: %v", err)
@@ -225,6 +226,12 @@ type paymentReminderCandidate struct {
 	lastStatus string
 }
 
+const (
+	paymentWorkerInterval = 15 * time.Second
+	paymentCheckInterval = time.Minute
+	paymentCheckBatchSize = 20
+)
+
 func parsePaymentExpiry(value string) (time.Time, bool) {
 	value = strings.TrimSpace(value)
 	if value == "" { return time.Time{}, false }
@@ -237,7 +244,7 @@ func parsePaymentExpiry(value string) (time.Time, bool) {
 // runPaymentReminders stores reminder progress in SQLite so restarts do not
 // reset reminders. Only orders still pending in the mall are notified.
 func (b *Bot) runPaymentReminders(ctx context.Context) {
-	ticker := time.NewTicker(time.Minute)
+	ticker := time.NewTicker(paymentWorkerInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -251,9 +258,12 @@ func (b *Bot) runPaymentReminders(ctx context.Context) {
 
 func (b *Bot) processPaymentReminders(ctx context.Context) {
 	if b.mall == nil { return }
+	now := time.Now()
 	rows, err := b.db.Query(`SELECT id,telegram_id,payment_chat_id,order_no,payment_id,payment_expires_at,payment_reminder_stage,payment_last_status
 		FROM purchase_sessions
-		WHERE order_no<>'' AND payment_chat_id<>0 AND payment_last_status NOT IN ('completed','canceled')`)
+		WHERE order_no<>'' AND payment_chat_id<>0 AND payment_last_status NOT IN ('completed','canceled')
+		AND (payment_next_check_at=0 OR payment_next_check_at<=?)
+		ORDER BY payment_next_check_at ASC,id ASC LIMIT ?`, now.Unix(), paymentCheckBatchSize)
 	if err != nil { log.Printf("load payment reminders: %v", err); return }
 	candidates := []paymentReminderCandidate{}
 	for rows.Next() {
@@ -266,8 +276,12 @@ func (b *Bot) processPaymentReminders(ctx context.Context) {
 	}
 	rows.Close()
 
-	now := time.Now()
 	for _, item := range candidates {
+		// Persist the next check before network calls so slow or failing API requests
+		// cannot cause the same order to monopolize every worker tick.
+		if _, err := b.db.Exec("UPDATE purchase_sessions SET payment_next_check_at=? WHERE id=?", time.Now().Add(paymentCheckInterval).Unix(), item.sessionID); err != nil {
+			log.Printf("schedule next order check for %s: %v", item.orderNo, err)
+		}
 		expires, expiryOK := parsePaymentExpiry(item.expiresAt)
 		token := b.getMallToken(item.userID)
 		if token == "" { continue }
