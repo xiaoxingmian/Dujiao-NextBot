@@ -2147,6 +2147,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 	rows:=[][]InlineKeyboardButton{}
 	if result.PayURL!=""{rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"open_payment"),URL:result.PayURL}})}
 	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"check_payment"),CallbackData:fmt.Sprintf("purchase:check:%d",sessionID)}})
+	rows=append(rows,[]InlineKeyboardButton{{Text:"❌取消订单",CallbackData:fmt.Sprintf("purchase:cancel:%d",sessionID)}})
 	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"orders"),CallbackData:"menu:orders"}})
 	var paymentMessageID int
 	if result.QRCode!="" { paymentMessageID,_=b.sendPaymentQR(ctx,chatID,result.QRCode,message,ReplyMarkup{InlineKeyboard:rows}) } else { paymentMessageID,_=b.sendTracked(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows}) }
@@ -2263,6 +2264,7 @@ func (b *Bot) retryProductPayment(ctx context.Context, chatID int64, lang string
 	rows := [][]InlineKeyboardButton{}
 	if launch.PayURL != "" { rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "open_payment"), URL: launch.PayURL}}) }
 	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "check_payment"), CallbackData: fmt.Sprintf("purchase:check:%d", sessionID)}})
+	rows = append(rows, []InlineKeyboardButton{{Text:"❌取消订单",CallbackData:fmt.Sprintf("purchase:cancel:%d",sessionID)}})
 	var messageID int
 	if launch.QRCode!="" { messageID,_=b.sendPaymentQR(ctx,chatID,launch.QRCode,message,ReplyMarkup{InlineKeyboard:rows}) } else { messageID,_=b.sendTracked(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows}) }
 	if messageID>0 { _,_=b.db.Exec("UPDATE purchase_sessions SET payment_message_id=? WHERE id=? AND telegram_id=?",messageID,sessionID,userID) }
