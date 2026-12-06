@@ -338,7 +338,10 @@ func (b *Bot) processPaymentReminders(ctx context.Context) {
 		if err != nil { log.Printf("check order before reminder %s: %v",item.orderNo,err); continue }
 		lang := b.getLanguage(item.userID)
 		if order.Status != "pending_payment" {
-			_,_ = b.db.Exec("UPDATE purchase_sessions SET payment_reminder_stage=2 WHERE id=?",item.sessionID)
+			var paymentMessageID int
+			_ = b.db.QueryRow("SELECT payment_message_id FROM purchase_sessions WHERE id=?",item.sessionID).Scan(&paymentMessageID)
+			b.deleteMessage(ctx,item.chatID,paymentMessageID)
+			_,_ = b.db.Exec("UPDATE purchase_sessions SET payment_message_id=0,payment_reminder_stage=2 WHERE id=?",item.sessionID)
 			if item.lastStatus != order.Status {
 				message := fmt.Sprintf("%s\n\n%s: %s\n%s: %s\n%s: %s %s",localized(lang,"order_status_updated"),localized(lang,"order_number"),order.OrderNo,localized(lang,"order_status"),order.Status,localized(lang,"total_amount"),order.TotalAmount,order.Currency)
 				markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:localized(lang,"order_details"),CallbackData:fmt.Sprintf("purchase:check:%d",item.sessionID)}}}}
