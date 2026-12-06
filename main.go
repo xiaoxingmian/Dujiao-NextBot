@@ -1576,8 +1576,9 @@ func productStockDisplay(product MallProduct, sku *MallSKU) string {
 	return stockDisplay(productAvailableStock(product,nil))
 }
 func productAvailableStock(product MallProduct, sku *MallSKU) int {
-	if product.IsSoldOut { return 0 }
+	if product.IsSoldOut || product.StockStatus=="out_of_stock" { return 0 }
 	if product.StockStatus=="unlimited" { return -1 }
+	if sku==nil && (product.StockQuantityHidden || (product.StockDisplayMode!="" && product.StockDisplayMode!="exact")) { return -1 }
 	if sku != nil {
 		switch product.FulfillmentType {
 		case "manual":
