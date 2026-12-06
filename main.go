@@ -1003,16 +1003,28 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, ca
 	}
 	if len(products) == 0 { b.sendText(ctx, chatID, localized(lang, "no_products")); return }
 	rows := make([][]InlineKeyboardButton, 0, len(products)+2)
-	for _, product := range products {
+	var details strings.Builder
+	details.WriteString(localized(lang, "product_list_title"))
+	details.WriteString("\n\n")
+	for i, product := range products {
 		title := localizedValue(product.Title, lang)
 		if title == "" { title = product.Slug }
 		price := lowestProductPrice(product)
 		stock := product.ManualStockAvailable + product.AutoStockAvailable
 		if product.IsSoldOut { stock = 0 }
-		label := title
-		if price != "" { label += "\n" + envOr("CURRENCY_SYMBOL", "￥") + price + localized(lang, "price_from") }
-		label += fmt.Sprintf(" · %s:%d", localized(lang, "stock"), stock)
-		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: "products:item:" + product.Slug}})
+
+		if i > 0 { details.WriteString("\n\n") }
+		details.WriteString(title)
+		if price != "" {
+			details.WriteString("\n💰 ")
+			details.WriteString(envOr("CURRENCY_SYMBOL", "￥"))
+			details.WriteString(price)
+			details.WriteString(localized(lang, "price_from"))
+		}
+		details.WriteString(fmt.Sprintf("\n📦 %s: %d", localized(lang, "stock"), stock))
+
+		// Keep product buttons short; full product information is displayed above.
+		rows = append(rows, []InlineKeyboardButton{{Text: title, CallbackData: "products:item:" + product.Slug}})
 	}
 	nav := []InlineKeyboardButton{}
 	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "‹", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page-1)}) }
