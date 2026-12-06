@@ -564,7 +564,7 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 				product, productErr := b.mall.Product(ctx, session.ProductSlug, b.getMallToken(msg.From.ID))
 				if productErr != nil { b.sendText(ctx, msg.Chat.ID, localized(lang, "api_error")); return }
 				minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
-				if minQty < 1 { minQty = 1 }; if maxQty < 1 { maxQty = 99 }
+				if minQty < 1 { minQty = 1 }; if maxQty < 1 { maxQty = 999999 }
 				stock:=productAvailableStock(product,nil)
 				if len(product.SKUs)>0 { if sku,ok:=selectedSKU(product,session.SKUID);ok { stock=productAvailableStock(product,&sku) } }
 				if stock==0 || (stock>0 && stock<minQty) || (stock>0 && maxQty>stock) { if stock>0 { maxQty=stock } }
@@ -1708,7 +1708,7 @@ func (b *Bot) showPurchaseQuantity(ctx context.Context, chatID int64, lang strin
 	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	profile,_:=b.mall.Me(ctx,b.getMallToken(userID))
 	minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
-	if minQty < 1 { minQty = 1 }; if maxQty < 1 { maxQty = 99 }
+	if minQty < 1 { minQty = 1 }; if maxQty < 1 { maxQty = 999999 }
 	stock := productAvailableStock(product, nil)
 	if len(product.SKUs)>0 { if sku,ok:=selectedSKU(product,session.SKUID);ok { stock=productAvailableStock(product,&sku) } }
 	if stock==0 || (stock>0 && stock<minQty) { b.sendText(ctx,chatID,localized(lang,"sold_out"));return }
@@ -1738,7 +1738,7 @@ func (b *Bot) showPurchaseQuantity(ctx context.Context, chatID int64, lang strin
 func (b *Bot) changePurchaseQuantity(ctx context.Context, chatID int64, lang string, userID, sessionID int64, delta int) {
 	session,err:=b.getPurchaseSession(userID,sessionID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"purchase_expired"));return}
 	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
-	minQty,maxQty:=product.MinPurchaseQuantity,product.MaxPurchaseQuantity;if minQty<1{minQty=1};if maxQty<1{maxQty=99}
+	minQty,maxQty:=product.MinPurchaseQuantity,product.MaxPurchaseQuantity;if minQty<1{minQty=1};if maxQty<1{maxQty=999999}
 	stock:=productAvailableStock(product,nil);if len(product.SKUs)>0{if sku,ok:=selectedSKU(product,session.SKUID);ok{stock=productAvailableStock(product,&sku)}}
 	if stock==0||(stock>0&&stock<minQty){b.sendText(ctx,chatID,localized(lang,"sold_out"));return};if stock>0&&maxQty>stock{maxQty=stock};if maxQty<minQty{b.sendText(ctx,chatID,localized(lang,"sold_out"));return}
 	next:=session.Quantity+delta;if next<minQty{next=minQty};if next>maxQty{next=maxQty}
