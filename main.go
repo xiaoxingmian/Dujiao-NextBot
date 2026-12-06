@@ -1804,8 +1804,8 @@ func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
 			if actionType == "builtin" {
 				switch strings.ToLower(strings.TrimSpace(item.Key)) {
 				case "mini_app", "miniapp":
-					value = strings.TrimSpace(os.Getenv("MALL_BASE_URL"))
-					if value == "" { log.Printf("skip admin menu item key=%q: MALL_BASE_URL is empty", item.Key); continue }
+					value = strings.TrimSpace(cfg.TelegramAuth.MiniAppURL)
+					if value == "" { log.Printf("skip admin menu item key=%q: backend telegram_auth.mini_app_url is empty", item.Key); continue }
 					button.WebApp = &WebAppInfo{URL: value}
 				default:
 					value = menuCallbackForKey(item.Key)
@@ -1815,8 +1815,8 @@ func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
 				buttons = append(buttons, button)
 				continue
 			}
-			if value == "" { value = strings.TrimSpace(os.Getenv("MALL_BASE_URL")) }
-			if value == "" { log.Printf("skip admin menu item key=%q: empty Mini App URL and MALL_BASE_URL", item.Key); continue }
+			if value == "" { value = strings.TrimSpace(cfg.TelegramAuth.MiniAppURL) }
+			if value == "" { log.Printf("skip admin menu item key=%q: action URL and backend telegram_auth.mini_app_url are empty", item.Key); continue }
 			button.WebApp = &WebAppInfo{URL: value}
 		case "callback", "callback_data", "internal", "bot_command", "command":
 			if mapped := menuCallbackForKey(value); mapped != "" {
