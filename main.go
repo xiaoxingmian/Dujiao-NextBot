@@ -77,6 +77,7 @@ type Bot struct {
 	db    *sql.DB
 	http  *http.Client
 	mall  *MallClient
+	channel *ChannelClient
 }
 
 var languageNames = map[string]string{
@@ -182,11 +183,12 @@ func main() {
 			log.Fatalf("configure Dujiao-Next API: %v", err)
 		}
 	}
-	bot := &Bot{token: token, db: db, http: &http.Client{Timeout: 40 * time.Second}, mall: mall}
+	channel := NewChannelClient()
+	bot := &Bot{token: token, db: db, http: &http.Client{Timeout: 40 * time.Second}, mall: mall, channel: channel}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log.Println("Dujiao-Next Telegram Bot starting (long polling)")
-	if channel := NewChannelClient(); channel != nil {
+	if channel != nil {
 		log.Println("Dujiao-Next Channel client enabled")
 		go channel.run(ctx)
 	} else {
@@ -1738,6 +1740,20 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 	}
 	currency := envOr("CURRENCY_SYMBOL", "¥")
 	shopName := envOr("SHOP_NAME", "✨ Demo机器人")
+	description := envOr("SHOP_DESCRIPTION", "Dujiao-Next 商城机器人")
+	coverURL := strings.TrimSpace(os.Getenv("SHOP_COVER_URL"))
+	welcomeMessage := localized(lang, "greeting")
+	if b.channel != nil {
+		channelConfig, _ := b.channel.Snapshot()
+		if channelConfig.Enabled {
+			if value := strings.TrimSpace(channelConfig.Basic.DisplayName); value != "" { shopName = value }
+			if value := localizedChannelText(channelConfig.Basic.Description, lang, ""); value != "" { description = value }
+			if value := strings.TrimSpace(channelConfig.Basic.CoverURL); value != "" { coverURL = value }
+			if channelConfig.Welcome.Enabled {
+				if value := localizedChannelText(channelConfig.Welcome.Message, lang, ""); value != "" { welcomeMessage = value }
+			}
+		}
+	}
 	if b.mall != nil {
 		if site, err := b.mall.SiteConfig(ctx); err == nil {
 			if strings.TrimSpace(os.Getenv("SHOP_NAME")) == "" && site.SiteName != "" {
@@ -1760,8 +1776,8 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 		}
 	}
 	text := fmt.Sprintf("%s\n\n%s\n\n👋 %s\n\n👤 ID: %d\n💰 %s: %s%s\n📦 %s: %d\n💳 %s: %s%.2f\n\n👇 %s",
-		shopName, envOr("SHOP_DESCRIPTION", "Dujiao-Next 商城机器人"),
-		localized(lang, "greeting"), user.ID, localized(lang, "balance"), currency, balanceDisplay,
+		shopName, description,
+		welcomeMessage, user.ID, localized(lang, "balance"), currency, balanceDisplay,
 		localized(lang, "completed_orders"), stats.CompletedOrders, localized(lang, "total_spent"), currency, stats.TotalSpent,
 		localized(lang, "choose_action"))
 	text = strings.ReplaceAll(text, "{name}", name)
@@ -1771,7 +1787,7 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 		{{Text: localized(lang, "giftcard"), CallbackData: "menu:giftcard"}, {Text: localized(lang, "language"), CallbackData: "menu:language"}},
 		{{Text: localized(lang, "help_button"), CallbackData: "menu:help"}, {Text: "Mini App", CallbackData: "menu:miniapp"}},
 	}}
-	if cover := strings.TrimSpace(os.Getenv("SHOP_COVER_URL")); cover != "" {
+	if cover := coverURL; cover != "" {
 		if err := b.sendPhoto(ctx, chatID, cover); err != nil { log.Printf("send cover: %v", err) }
 	}
 	if err := b.send(ctx, chatID, text, markup); err != nil { log.Printf("send home: %v", err) }
