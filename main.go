@@ -1760,15 +1760,20 @@ type configuredMenuItem struct {
 }
 
 func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
+	buttons := make([]InlineKeyboardButton, 0, 12)
+	seenCallbacks := map[string]bool{}
+	seenKeys := map[string]bool{}
+
+	// First render the menu configured in the Dujiao-Next admin panel.
 	if b.channel != nil {
 		cfg, _ := b.channel.Snapshot()
 		if cfg.Enabled && len(cfg.Menu) > 0 {
 			var raw struct { Items []configuredMenuItem `json:"items"` }
-			if json.Unmarshal(cfg.Menu, &raw) == nil && len(raw.Items) > 0 {
+			if json.Unmarshal(cfg.Menu, &raw) == nil {
 				sort.SliceStable(raw.Items, func(i, j int) bool { return raw.Items[i].Order < raw.Items[j].Order })
-				buttons := make([]InlineKeyboardButton, 0, len(raw.Items))
 				for _, item := range raw.Items {
 					if !item.Enabled { continue }
+					key := strings.ToLower(strings.TrimSpace(item.Key))
 					label := localizedChannelText(item.Label, lang, item.Key)
 					if label == "" { continue }
 					actionType := strings.ToLower(strings.TrimSpace(item.Action.Type))
@@ -1782,31 +1787,40 @@ func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
 						if value == "" { value = menuCallbackForKey(item.Key) }
 						if value == "" || len(value) > 64 { continue }
 						button.CallbackData = value
-				default:
+					default:
 						value = menuCallbackForKey(item.Key)
 						if value == "" { continue }
 						button.CallbackData = value
-				}
-					buttons = append(buttons, button)
-				}
-				if len(buttons) > 0 {
-					rows := make([][]InlineKeyboardButton, 0, (len(buttons)+1)/2)
-					for i := 0; i < len(buttons); i += 2 {
-						row := []InlineKeyboardButton{buttons[i]}
-						if i+1 < len(buttons) { row = append(row, buttons[i+1]) }
-						rows = append(rows, row)
 					}
-					return ReplyMarkup{InlineKeyboard: rows}
+					buttons = append(buttons, button)
+					seenKeys[key] = true
+					if button.CallbackData != "" { seenCallbacks[button.CallbackData] = true }
 				}
 			}
 		}
 	}
-	return ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
-		{{Text: localized(lang, "products"), CallbackData: "menu:products"}, {Text: localized(lang, "orders"), CallbackData: "menu:orders"}},
-		{{Text: localized(lang, "wallet"), CallbackData: "menu:wallet"}, {Text: localized(lang, "affiliate"), CallbackData: "menu:affiliate"}},
-		{{Text: localized(lang, "giftcard"), CallbackData: "menu:giftcard"}, {Text: localized(lang, "language"), CallbackData: "menu:language"}},
-		{{Text: localized(lang, "help_button"), CallbackData: "menu:help"}, {Text: "Mini App", CallbackData: "menu:miniapp"}},
-	}}
+
+	// Keep essential navigation available even when the admin menu omits an item.
+	if !seenCallbacks["menu:products"] {
+		buttons = append(buttons, InlineKeyboardButton{Text: localized(lang, "products"), CallbackData: "menu:products"})
+	}
+	if !seenCallbacks["menu:help"] {
+		buttons = append(buttons, InlineKeyboardButton{Text: localized(lang, "help_button"), CallbackData: "menu:help"})
+	}
+	// A Mini App entry is a Telegram in-app web link to the configured mall URL.
+	if !seenKeys["miniapp"] && !seenKeys["mini_app"] && !seenKeys["webapp"] && !seenKeys["web_app"] {
+		if mallURL := strings.TrimSpace(os.Getenv("MALL_BASE_URL")); mallURL != "" {
+			buttons = append(buttons, InlineKeyboardButton{Text: "Mini App", URL: strings.TrimRight(mallURL, "/")})
+		}
+	}
+
+	rows := make([][]InlineKeyboardButton, 0, (len(buttons)+1)/2)
+	for i := 0; i < len(buttons); i += 2 {
+		row := []InlineKeyboardButton{buttons[i]}
+		if i+1 < len(buttons) { row = append(row, buttons[i+1]) }
+		rows = append(rows, row)
+	}
+	return ReplyMarkup{InlineKeyboard: rows}
 }
 
 func menuCallbackForKey(key string) string {
