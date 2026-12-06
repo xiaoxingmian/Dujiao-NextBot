@@ -1830,10 +1830,7 @@ func (b *Bot) sendHelpCenter(ctx context.Context, chatID int64, lang string) {
 			parts := []string{}
 			if title := strings.TrimSpace(cfg.Help.Title); title != "" { parts = append(parts, title) }
 			if intro := strings.TrimSpace(cfg.Help.Intro); intro != "" { parts = append(parts, intro) }
-			items := append([]struct {
-				Key string `json:"key"`; Enabled bool `json:"enabled"`; Order int `json:"order"`
-				Summary string `json:"summary"`; Title string `json:"title"`; Content string `json:"content"`; ShowSupportLink bool `json:"show_support_link"`
-			}(cfg.Help.Items), nil)
+			items := cfg.Help.Items
 			sort.SliceStable(items, func(i, j int) bool { return items[i].Order < items[j].Order })
 				for _, item := range items {
 					if !item.Enabled { continue }
