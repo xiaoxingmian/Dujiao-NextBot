@@ -1800,8 +1800,23 @@ func (b *Bot) homeMenuMarkup(lang string) ReplyMarkup {
 		case "url", "web", "link":
 			if value == "" { log.Printf("skip admin menu item key=%q: empty URL", item.Key); continue }
 			button.URL = value
-		case "mini_app", "miniapp", "web_app", "webapp", "telegram_web_app":
-			if value == "" { log.Printf("skip admin menu item key=%q: empty Mini App URL", item.Key); continue }
+		case "mini_app", "miniapp", "web_app", "webapp", "telegram_web_app", "builtin":
+			if actionType == "builtin" {
+				switch strings.ToLower(strings.TrimSpace(item.Key)) {
+				case "mini_app", "miniapp":
+					value = strings.TrimSpace(os.Getenv("MALL_BASE_URL"))
+					if value == "" { log.Printf("skip admin menu item key=%q: MALL_BASE_URL is empty", item.Key); continue }
+					button.WebApp = &WebAppInfo{URL: value}
+				default:
+					value = menuCallbackForKey(item.Key)
+					if value == "" { log.Printf("skip admin menu item key=%q: unsupported builtin key", item.Key); continue }
+					button.CallbackData = value
+				}
+				buttons = append(buttons, button)
+				continue
+			}
+			if value == "" { value = strings.TrimSpace(os.Getenv("MALL_BASE_URL")) }
+			if value == "" { log.Printf("skip admin menu item key=%q: empty Mini App URL and MALL_BASE_URL", item.Key); continue }
 			button.WebApp = &WebAppInfo{URL: value}
 		case "callback", "callback_data", "internal", "bot_command", "command":
 			if mapped := menuCallbackForKey(value); mapped != "" {
@@ -1840,7 +1855,7 @@ func menuCallbackForKey(key string) string {
 	normalized := strings.ToLower(strings.TrimSpace(key))
 	normalized = strings.NewReplacer("-", "_", " ", "_", ".", "_").Replace(normalized)
 	switch normalized {
-	case "products", "product", "goods", "shop", "shopping", "start_shopping", "shopping_start", "product_list", "goods_list":
+	case "products", "product", "goods", "shop", "shopping", "start_shopping", "shopping_start", "product_list", "goods_list", "shop_home":
 		return "menu:products"
 	case "orders", "order", "my_orders", "order_list":
 		return "menu:orders"
@@ -1852,7 +1867,7 @@ func menuCallbackForKey(key string) string {
 		return "menu:giftcard"
 	case "language", "switch_language", "change_language":
 		return "menu:language"
-	case "help", "help_center", "support", "customer_service":
+	case "help", "help_center", "support", "customer_service", "contact_support":
 		return "menu:help"
 	case "home", "index":
 		return "menu:home"
