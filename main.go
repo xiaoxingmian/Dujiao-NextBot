@@ -1488,7 +1488,6 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, us
 		title := localizedValue(product.Title, lang)
 		if title == "" { title = product.Slug }
 		price := lowestProductPrice(product)
-		stock := productAvailableStock(product, nil)
 		label := fmt.Sprintf("%s - %s%s💳起 📦 库存:%s", title, currency, price, productStockDisplay(product,nil))
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: "products:item:" + product.Slug}})
 	}
@@ -1575,7 +1574,6 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, 
 	title := localizedValue(product.Title, lang)
 	description := localizedValue(product.Description, lang)
 	if description == "" { description = localizedValue(product.Content, lang) }
-	stock := productAvailableStock(product, nil)
 	currency := envOr("CURRENCY_SYMBOL", "¥")
 	message := fmt.Sprintf("📦 %s\n\n%s\n\n📋 规格：", title, description)
 	sessionID, sessionErr := b.createPurchaseSession(userID, slug, product.CategoryID, 0)
@@ -1584,8 +1582,7 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, 
 		for _, sku := range product.SKUs {
 			if !sku.IsActive || sku.IsSoldOut { continue }
 			spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
-			skuStock := productAvailableStock(product, &sku)
-			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPrice(sku), productStockDisplay(product,&sku))
+				label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPrice(sku), productStockDisplay(product,&sku))
 			if len(label) > 60 { label = label[:57] + "..." }
 			if sessionErr == nil { rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}}) }
 		}
