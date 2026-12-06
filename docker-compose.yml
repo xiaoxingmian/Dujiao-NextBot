@@ -9,5 +9,9 @@ services:
       - .env
     environment:
       DATABASE_PATH: /app/data/bot.db
+      GOMEMLIMIT: 320MiB
+      GOGC: "50"
+    mem_limit: 448m
+    memswap_limit: 768m
     volumes:
       - ./data:/app/data
