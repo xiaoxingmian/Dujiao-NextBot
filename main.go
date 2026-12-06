@@ -1194,7 +1194,7 @@ func compileManualRegex(raw string) (*regexp.Regexp, error) {
 		for i := len(raw)-1; i > 0; i-- {
 			if raw[i] != '/' { continue }
 			slashes := 0
-			for j := i-1; j >= 0 && raw[j] == '\\\\'; j-- { slashes++ }
+			for j := i-1; j >= 0 && raw[j] == '\\'; j-- { slashes++ }
 			if slashes%2 == 0 { last = i; break }
 		}
 		if last > 0 {
@@ -1224,7 +1224,7 @@ func validateManualFieldValue(field ManualFormField, value string) bool {
 		addr, err := mail.ParseAddress(value)
 		if err != nil || addr.Address != value { return false }
 	case "phone":
-		if !regexp.MustCompile(`^\\+?[0-9\\-()\\s]{6,20}$`).MatchString(value) { return false }
+		if !regexp.MustCompile(`^\+?[0-9\-()\s]{6,20}$`).MatchString(value) { return false }
 	case "number":
 		n, err := strconv.ParseFloat(value, 64)
 		if err != nil { return false }
