@@ -15,12 +15,45 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+type ChannelBotConfig struct {
+	Enabled bool `json:"enabled"`
+	DefaultLocale string `json:"default_locale"`
+	ConfigVersion int `json:"config_version"`
+	Basic struct {
+		DisplayName string `json:"display_name"`
+		Description map[string]string `json:"description"`
+		SupportURL string `json:"support_url"`
+		CoverURL string `json:"cover_url"`
+	} `json:"basic"`
+	Welcome struct {
+		Enabled bool `json:"enabled"`
+		Message map[string]string `json:"message"`
+	} `json:"welcome"`
+	Menu json.RawMessage `json:"menu"`
+}
 
 type ChannelClient struct {
 	baseURL, key, secret, licenseKey string
 	http *http.Client
+	mu sync.RWMutex
+	config ChannelBotConfig
+	configVersion int
+}
+
+func (c *ChannelClient) Snapshot() (ChannelBotConfig, int) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.config, c.configVersion
+}
+
+func localizedChannelText(values map[string]string, lang, fallback string) string {
+	if value := strings.TrimSpace(values[lang]); value != "" { return value }
+	if value := strings.TrimSpace(values["zh-CN"]); value != "" { return value }
+	return fallback
 }
 
 type channelEnvelope struct {
@@ -67,19 +100,50 @@ func (c *ChannelClient) request(ctx context.Context, method, path string, payloa
 }
 
 func (c *ChannelClient) syncOnce(ctx context.Context) error {
-	config, err := c.request(ctx, http.MethodGet, "/telegram/config", nil)
+	raw, err := c.request(ctx, http.MethodGet, "/telegram/config", nil)
 	if err != nil { return fmt.Errorf("config sync: %w", err) }
-	var parsed map[string]any
-	if err := json.Unmarshal(config, &parsed); err != nil { return fmt.Errorf("parse bot config: %w", err) }
-	version := 0
-	if v, ok := parsed["config_version"].(float64); ok { version=int(v) }
+
+	var response struct {
+		Config json.RawMessage `json:"config"`
+		ConfigVersion int `json:"config_version"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		return fmt.Errorf("parse channel config response: %w", err)
+	}
+	var config ChannelBotConfig
+	if len(response.Config) == 0 || string(response.Config) == "null" {
+		return fmt.Errorf("channel config response has no data.config")
+	}
+	if err := json.Unmarshal(response.Config, &config); err != nil {
+		return fmt.Errorf("parse data.config: %w", err)
+	}
+	version := response.ConfigVersion
+	if version == 0 { version = config.ConfigVersion }
+	config.ConfigVersion = version
+	c.mu.Lock()
+	c.config = config
+	c.configVersion = version
+	c.mu.Unlock()
+
 	status := "not_configured"
 	warnings := []string{}
-	if c.licenseKey == "" { warnings=append(warnings, "BOT_LICENSE_KEY is not configured") } else { status="unverified" ; warnings=append(warnings, "License validation endpoint is not implemented in this adapter") }
-	payload := map[string]any{"bot_version":"custom-go","webhook_status":"long_polling","machine_code":"custom-dujiao-next-bot","license_status":status,"license_expires_at":"","warnings":warnings,"config_version":version}
+	if c.licenseKey == "" {
+		warnings = append(warnings, "BOT_LICENSE_KEY is not configured")
+	} else {
+		status = "unverified"
+		warnings = append(warnings, "License validation endpoint is not implemented in this adapter")
+	}
+	payload := map[string]any{
+		"bot_version":"custom-go",
+		"webhook_status":"long_polling",
+		"machine_code":"custom-dujiao-next-bot",
+		"license_status":status,
+		"license_expires_at":"",
+		"warnings":warnings,
+	}
 	_, err = c.request(ctx, http.MethodPost, "/telegram/heartbeat", payload)
 	if err != nil { return fmt.Errorf("heartbeat: %w", err) }
-	log.Printf("Dujiao-Next Channel: authenticated; config version=%d; heartbeat reported; license=%s", version, status)
+	log.Printf("Dujiao-Next Channel: authenticated; config version=%d; config enabled=%t; heartbeat reported; license=%s", version, config.Enabled, status)
 	return nil
 }
 
