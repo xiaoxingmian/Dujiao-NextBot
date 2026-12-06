@@ -2028,11 +2028,15 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 	if result.PaymentError!=""{message+="\n"+localized(lang,"payment_pending")}
 	if result.PayURL!=""{message+="\n"+localized(lang,"payment_link")+": "+result.PayURL}
 	if result.WalletAddress!=""{message+="\n"+localized(lang,"wallet_address")+": "+result.WalletAddress}
+	if result.ChainAmount!=""{message+="\n"+localized(lang,"chain_amount")+": "+result.ChainAmount}
+	if result.Chain!=""{message+="\nChain: "+result.Chain}
 	rows:=[][]InlineKeyboardButton{}
 	if result.PayURL!=""{rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"open_payment"),URL:result.PayURL}})}
 	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"check_payment"),CallbackData:fmt.Sprintf("purchase:check:%d",sessionID)}})
 	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"orders"),CallbackData:"menu:orders"}})
-	_ = b.send(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows})
+	var paymentMessageID int
+	if result.QRCode!="" { paymentMessageID,_=b.sendPaymentQR(ctx,chatID,result.QRCode,message,ReplyMarkup{InlineKeyboard:rows}) } else { paymentMessageID,_=b.sendTracked(ctx,chatID,message,ReplyMarkup{InlineKeyboard:rows}) }
+	if paymentMessageID>0 { _,_=b.db.Exec("UPDATE purchase_sessions SET payment_message_id=? WHERE id=? AND telegram_id=?",paymentMessageID,sessionID,userID) }
 	if result.OrderPaid { b.checkProductOrder(ctx,chatID,lang,userID,sessionID) }
 }
 func (b *Bot) checkProductOrder(ctx context.Context, chatID int64, lang string, userID, sessionID int64) {
