@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -2614,8 +2615,34 @@ func (b *Bot) sendDeliveryResult(ctx context.Context, chatID int64, lang, orderN
 	return b.sendTextFile(ctx,chatID,"delivery-"+orderNo+".txt",content)
 }
 
+func (b *Bot) sendPhotoBytes(ctx context.Context, chatID int64, data []byte, caption string, markup ReplyMarkup) (int,error) {
+	var body bytes.Buffer
+	writer:=multipart.NewWriter(&body)
+	_ = writer.WriteField("chat_id",strconv.FormatInt(chatID,10))
+	_ = writer.WriteField("caption",caption)
+	if len(markup.InlineKeyboard)>0 { raw,_:=json.Marshal(markup); _=writer.WriteField("reply_markup",string(raw)) }
+	part,err:=writer.CreateFormFile("photo","payment-qr.png");if err!=nil{return 0,err}
+	if _,err=part.Write(data);err!=nil{return 0,err}
+	if err=writer.Close();err!=nil{return 0,err}
+	req,err:=http.NewRequestWithContext(ctx,http.MethodPost,telegramAPI+b.token+"/sendPhoto",&body);if err!=nil{return 0,err}
+	req.Header.Set("Content-Type",writer.FormDataContentType())
+	resp,err:=b.http.Do(req);if err!=nil{return 0,err};defer resp.Body.Close()
+	var result TelegramResponse[Message]
+	if err:=json.NewDecoder(resp.Body).Decode(&result);err!=nil{return 0,err}
+	if !result.OK{return 0,fmt.Errorf("Telegram sendPhoto: %s",result.Desc)}
+	return result.Result.MessageID,nil
+}
+
 func (b *Bot) sendPaymentQR(ctx context.Context, chatID int64, qrCode, caption string, markup ReplyMarkup) (int, error) {
 	qrCode = strings.TrimSpace(qrCode)
+	if strings.HasPrefix(qrCode,"data:image/") {
+		if comma:=strings.Index(qrCode,",");comma>0 {
+			encoded:=qrCode[comma+1:]
+			if data,err:=base64.StdEncoding.DecodeString(encoded);err==nil {
+				if id,err:=b.sendPhotoBytes(ctx,chatID,data,caption,markup);err==nil{return id,nil}else{log.Printf("send base64 payment QR: %v",err)}
+			}
+		}
+	}
 	if strings.HasPrefix(qrCode,"https://") || strings.HasPrefix(qrCode,"http://") {
 		payload:=map[string]any{"chat_id":chatID,"photo":qrCode,"caption":caption}
 		if len(markup.InlineKeyboard)>0 { payload["reply_markup"]=markup }
