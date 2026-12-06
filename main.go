@@ -1267,6 +1267,23 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 	if err := b.api(ctx, "sendMessage", payload, nil); err != nil { log.Printf("send orders: %v", err) }
 }
 
+// formatDeliveryData renders the structured fulfillment data returned by Dujiao-Next.
+func formatDeliveryData(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return ""
+	}
+	var textValue string
+	if err := json.Unmarshal(raw, &textValue); err == nil {
+		return strings.TrimSpace(textValue)
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, raw, "", "  "); err == nil {
+		return pretty.String()
+	}
+	return strings.TrimSpace(string(raw))
+}
+
 func (b *Bot) sendOrderDetail(ctx context.Context, chatID int64, lang string, userID int64, orderNo string) {
 	if b.mall == nil {
 		b.sendText(ctx, chatID, localized(lang, "mall_not_configured"))
@@ -1315,8 +1332,12 @@ func (b *Bot) sendOrderDetail(ctx context.Context, chatID int64, lang string, us
 		if fulfillmentStatus := strings.TrimSpace(order.Fulfillment.Status); fulfillmentStatus != "" {
 			message += "\n📦 " + localized(lang, "fulfillment_status") + ": " + fulfillmentStatus
 		}
-		if payload := strings.TrimSpace(order.Fulfillment.Payload); payload != "" {
-			message += "\n\n" + localized(lang, "delivery_content") + ":\n" + payload
+		delivery := strings.TrimSpace(order.Fulfillment.Payload)
+		if delivery == "" {
+			delivery = formatDeliveryData(order.Fulfillment.DeliveryData)
+		}
+		if delivery != "" {
+			message += "\n\n" + localized(lang, "delivery_content") + ":\n" + delivery
 		} else {
 			message += "\n\n" + localized(lang, "delivery_content") + ":\n" + "暂无交付信息"
 		}
