@@ -1938,7 +1938,10 @@ func (b *Bot) sendHelpItem(ctx context.Context, chatID int64, lang, key string) 
 				message += "\n\n当前还没有配置客服链接，请稍后再试。"
 			}
 		}
-		markup.InlineKeyboard = append(markup.InlineKeyboard, []InlineKeyboardButton{{Text: "≪ 返回帮助中心", CallbackData: "menu:help"}})
+		markup.InlineKeyboard = append(markup.InlineKeyboard, []InlineKeyboardButton{
+			{Text: "◀️返回帮助", CallbackData: "menu:help"},
+			{Text: "≪返回主菜单", CallbackData: "help:home"},
+		})
 		if err := b.send(ctx, chatID, message, markup); err != nil { log.Printf("send help item %q: %v", key, err) }
 		return
 	}
