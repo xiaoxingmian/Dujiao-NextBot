@@ -311,7 +311,7 @@ func (b *Bot) processPaymentReminders(ctx context.Context) {
 	rows, err := b.db.Query(`SELECT id,telegram_id,payment_chat_id,order_no,payment_id,payment_expires_at,payment_reminder_stage,payment_last_status,manual_delivery,delivery_notified
 		FROM purchase_sessions
 		WHERE order_no<>'' AND payment_chat_id<>0 AND payment_last_status<>'canceled'
-		AND (payment_last_status NOT IN ('completed','canceled') OR (delivery_notified=0 AND payment_last_status='completed'))
+		AND (payment_last_status NOT IN ('completed','canceled') OR (manual_delivery=1 AND delivery_notified=0))
 		AND (payment_next_check_at=0 OR payment_next_check_at<=?)
 		ORDER BY payment_next_check_at ASC,id ASC LIMIT ?`, now.Unix(), paymentCheckBatchSize)
 	if err != nil { log.Printf("load payment reminders: %v", err); return }
@@ -2129,7 +2129,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 		return
 	}
 	result,err:=b.mall.CreateOrderAndPay(ctx,b.getMallToken(userID),b.purchaseItems(session,product),channelID,true,b.purchaseManualFormData(session,product.ID),b.getAffiliateAttribution(userID))
-	if err!=nil{log.Printf("create product order: %v",err);if isStockConstraintError(err){b.sendText(ctx,chatID,localized(lang,"sold_out"))}else if channelID==0{b.sendText(ctx,chatID,"钱包余额不足或余额支付暂不可用，请先充值后重试。")}else{b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"))};return}
+	if err!=nil{log.Printf("create product order: %v",err);if isStockConstraintError(err)||channelID==0{_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID)};if isStockConstraintError(err){b.sendText(ctx,chatID,localized(lang,"sold_out"))}else if channelID==0{b.sendText(ctx,chatID,"钱包余额不足或余额支付暂不可用，请先充值后重试。")}else{b.sendText(ctx,chatID,localized(lang,"order_create_failed_check_orders"))};return}
 	_,_=b.db.Exec("UPDATE purchase_sessions SET order_no=?,payment_id=?,payment_expires_at=?,payment_chat_id=?,payment_reminder_stage=0,payment_last_status='pending_payment',manual_delivery=? WHERE id=? AND telegram_id=?",result.OrderNo,result.PaymentID,result.ExpiresAt,chatID,boolToInt(product.FulfillmentType=="manual"),sessionID,userID)
 	if result.OrderNo==""{b.sendText(ctx,chatID,localized(lang,"order_create_failed"));return}
 	message:=fmt.Sprintf("%s\n\n%s: %s",localized(lang,"order_created"),localized(lang,"order_number"),result.OrderNo)
