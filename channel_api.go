@@ -19,6 +19,39 @@ import (
 	"time"
 )
 
+type ChannelText struct {
+	Plain string
+	Values map[string]string
+}
+
+func (t *ChannelText) UnmarshalJSON(data []byte) error {
+	var plain string
+	if err := json.Unmarshal(data, &plain); err == nil {
+		t.Plain = plain
+		t.Values = nil
+		return nil
+	}
+	var values map[string]string
+	if err := json.Unmarshal(data, &values); err != nil {
+		return fmt.Errorf("expected text or localized text object: %w", err)
+	}
+	t.Values = values
+	t.Plain = ""
+	return nil
+}
+
+func (t ChannelText) Text(lang string) string {
+	if value := strings.TrimSpace(t.Values[lang]); value != "" { return value }
+	if value := strings.TrimSpace(t.Values["zh-CN"]); value != "" { return value }
+	if value := strings.TrimSpace(t.Values["zh-TW"]); value != "" { return value }
+	if value := strings.TrimSpace(t.Values["en-US"]); value != "" { return value }
+	if value := strings.TrimSpace(t.Plain); value != "" { return value }
+	for _, value := range t.Values {
+		if value = strings.TrimSpace(value); value != "" { return value }
+	}
+	return ""
+}
+
 type ChannelBotConfig struct {
 	Enabled bool `json:"enabled"`
 	DefaultLocale string `json:"default_locale"`
@@ -35,17 +68,17 @@ type ChannelBotConfig struct {
 	} `json:"welcome"`
 	Help struct {
 		Enabled bool `json:"enabled"`
-		Title string `json:"title"`
-		Intro string `json:"intro"`
-		CenterHint string `json:"center_hint"`
-		SupportHint string `json:"support_hint"`
+		Title ChannelText `json:"title"`
+		Intro ChannelText `json:"intro"`
+		CenterHint ChannelText `json:"center_hint"`
+		SupportHint ChannelText `json:"support_hint"`
 		Items []struct {
 			Key string `json:"key"`
 			Enabled bool `json:"enabled"`
 			Order int `json:"order"`
-			Summary string `json:"summary"`
-			Title string `json:"title"`
-			Content string `json:"content"`
+			Summary ChannelText `json:"summary"`
+			Title ChannelText `json:"title"`
+			Content ChannelText `json:"content"`
 			ShowSupportLink bool `json:"show_support_link"`
 		} `json:"items"`
 	} `json:"help"`
