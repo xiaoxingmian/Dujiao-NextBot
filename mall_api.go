@@ -517,14 +517,16 @@ func (c *MallClient) Categories(ctx context.Context) ([]MallCategory, error) {
 	return response.Data, err
 }
 
-func (c *MallClient) Products(ctx context.Context, page, pageSize int, categoryID int64, search string) ([]MallProduct, Pagination, error) {
+func (c *MallClient) Products(ctx context.Context, page, pageSize int, categoryID int64, search string, tokens ...string) ([]MallProduct, Pagination, error) {
 	query := url.Values{}
 	if page > 0 { query.Set("page", strconv.Itoa(page)) }
 	if pageSize > 0 { query.Set("page_size", strconv.Itoa(pageSize)) }
 	if categoryID > 0 { query.Set("category_id", strconv.FormatInt(categoryID, 10)) }
 	if strings.TrimSpace(search) != "" { query.Set("search", strings.TrimSpace(search)) }
 	var response APIEnvelope[[]MallProduct]
-	err := c.get(ctx, "/public/products", query, &response)
+	token := ""
+	if len(tokens)>0 { token = strings.TrimSpace(tokens[0]) }
+	err := c.request(ctx, http.MethodGet, "/public/products", query, token, nil, &response)
 	if err == nil && response.StatusCode != 0 {
 		err = fmt.Errorf("Dujiao-Next API: %s", response.Message)
 	}
