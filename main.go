@@ -2683,6 +2683,9 @@ func (b *Bot) sendPaymentQR(ctx context.Context, chatID int64, qrCode, caption s
 		var sent Message
 		if err:=b.api(ctx,"sendPhoto",payload,&sent);err==nil{return sent.MessageID,nil}else{log.Printf("send QR photo: %v",err)}
 	}
+	if qrCode!="" && !strings.HasPrefix(qrCode,"data:image/") && !strings.HasPrefix(qrCode,"http://") && !strings.HasPrefix(qrCode,"https://") {
+		caption += "\n\n二维码内容（可复制）：\n"+qrCode
+	}
 	return b.sendTracked(ctx,chatID,caption,markup)
 }
 
