@@ -186,6 +186,12 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log.Println("Dujiao-Next Telegram Bot starting (long polling)")
+	if channel := NewChannelClient(); channel != nil {
+		log.Println("Dujiao-Next Channel client enabled")
+		go channel.run(ctx)
+	} else {
+		log.Println("Dujiao-Next Channel client disabled: MALL_CHANNEL_KEY/SECRET or MALL_BASE_URL missing")
+	}
 	go bot.runPaymentReminders(ctx)
 	if err := bot.poll(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatal(err)
