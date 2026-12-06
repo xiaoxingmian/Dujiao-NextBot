@@ -721,7 +721,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		b.answerCallback(ctx, q.ID, "")
 		id, err := strconv.ParseInt(strings.TrimPrefix(q.Data, "products:category:"), 10, 64)
 		if err != nil { b.sendText(ctx, chatID, localized(lang, "unknown")); return }
-		b.sendProductList(ctx, chatID, lang, id, 1, 0)
+		b.sendProductList(ctx, chatID, lang, q.From.ID, id, 1, 0)
 	case q.Data == "products:pageinfo":
 		b.answerCallback(ctx, q.ID, "")
 	case strings.HasPrefix(q.Data, "products:page:"):
@@ -733,7 +733,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		if e1 != nil || e2 != nil || page < 1 { return }
 		messageID := 0
 		if q.Message != nil { messageID = q.Message.MessageID }
-		b.sendProductList(ctx, chatID, lang, categoryID, page, messageID)
+		b.sendProductList(ctx, chatID, lang, q.From.ID, categoryID, page, messageID)
 	case strings.HasPrefix(q.Data, "products:item:"):
 		b.answerCallback(ctx, q.ID, "")
 		slug := strings.TrimPrefix(q.Data, "products:item:")
@@ -1429,9 +1429,9 @@ func (b *Bot) sendCategories(ctx context.Context, chatID int64, lang string) {
 	_ = b.send(ctx, chatID, localized(lang, "select_category"), ReplyMarkup{InlineKeyboard: rows})
 }
 
-func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, categoryID int64, page int, messageID int) {
+func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, userID int64, categoryID int64, page int, messageID int) {
 	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
-	products, pagination, err := b.mall.Products(ctx, page, 5, categoryID, "")
+	products, pagination, err := b.mall.Products(ctx, page, 5, categoryID, "", b.getMallToken(userID))
 	if err != nil { log.Printf("load products: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	if len(products) == 0 { b.sendText(ctx, chatID, localized(lang, "no_products")); return }
 	currency := envOr("CURRENCY_SYMBOL", "¥")
@@ -1500,7 +1500,7 @@ func productAvailableStock(product MallProduct, sku *MallSKU) int {
 
 func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, userID int64, slug string) {
 	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
-	product, err := b.mall.Product(ctx, slug)
+	product, err := b.mall.Product(ctx, slug, b.getMallToken(userID))
 	if err != nil { log.Printf("load product detail: %v", err); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	title := localizedValue(product.Title, lang)
 	description := localizedValue(product.Description, lang)
