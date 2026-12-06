@@ -128,8 +128,9 @@ type MallOrderDetail struct {
 	Currency string `json:"currency"`
 	TotalAmount string `json:"total_amount"`
 	Fulfillment *struct {
-		Status string `json:"status"`
-		Payload string `json:"payload"`
+		Status       string          `json:"status"`
+		Payload      string          `json:"payload"`
+		DeliveryData json.RawMessage `json:"delivery_data"`
 	} `json:"fulfillment"`
 }
 type MallWalletAccount struct {
