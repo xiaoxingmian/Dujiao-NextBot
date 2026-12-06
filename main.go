@@ -190,6 +190,7 @@ func main() {
 		"ALTER TABLE purchase_sessions ADD COLUMN payment_next_check_at INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE purchase_sessions ADD COLUMN manual_delivery INTEGER NOT NULL DEFAULT 0",
 		"ALTER TABLE purchase_sessions ADD COLUMN delivery_notified INTEGER NOT NULL DEFAULT 0",
+		"ALTER TABLE purchase_sessions ADD COLUMN payment_message_id INTEGER NOT NULL DEFAULT 0",
 	} {
 		if _, err := db.Exec(migration); err != nil && !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
 			log.Printf("purchase session migration: %v", err)
@@ -1439,8 +1440,7 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, ca
 		title := localizedValue(product.Title, lang)
 		if title == "" { title = product.Slug }
 		price := lowestProductPrice(product)
-		stock := product.ManualStockAvailable + product.AutoStockAvailable
-		if product.IsSoldOut { stock = 0 }
+		stock := productAvailableStock(product, nil)
 		label := fmt.Sprintf("%s - %s%s💳起 📦 库存:%d", title, currency, price, stock)
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: "products:item:" + product.Slug}})
 	}
@@ -1464,13 +1464,38 @@ func lowestProductPrice(product MallProduct) string {
 	found := false
 	for _, sku := range product.SKUs {
 		if !sku.IsActive || sku.IsSoldOut { continue }
-		candidate := strings.TrimSpace(sku.PriceAmount)
+		candidate := effectiveSKUPrice(sku)
 		value, err := strconv.ParseFloat(candidate, 64)
 		if err != nil { continue }
 		if !found || value < lowestValue { lowest, lowestValue, found = candidate, value, true }
 	}
 	if found { return lowest }
+	if strings.TrimSpace(product.PromotionPriceAmount)!="" { return product.PromotionPriceAmount }
 	return strings.TrimSpace(product.PriceAmount)
+}
+func effectiveSKUPrice(sku MallSKU) string {
+	if strings.TrimSpace(sku.MemberPriceAmount)!="" { return sku.MemberPriceAmount }
+	if strings.TrimSpace(sku.PromotionPriceAmount)!="" { return sku.PromotionPriceAmount }
+	return sku.PriceAmount
+}
+func stockDisplay(stock int) string { if stock < 0 { return "不限" }; return strconv.Itoa(stock) }
+func productAvailableStock(product MallProduct, sku *MallSKU) int {
+	if product.IsSoldOut { return 0 }
+	if product.StockStatus=="unlimited" { return -1 }
+	if sku != nil {
+		switch product.FulfillmentType {
+		case "manual":
+			if sku.ManualStockTotal < 0 { return -1 }
+			n:=sku.ManualStockTotal-sku.ManualStockSold; if n<0{return 0};return n
+		case "auto":
+			if sku.UpstreamStock < 0 { return -1 }; if sku.UpstreamStock > 0{return sku.UpstreamStock};return sku.AutoStockAvailable
+		}
+	}
+	switch product.FulfillmentType {
+	case "manual": return product.ManualStockAvailable
+	case "auto": return product.AutoStockAvailable
+	default: return product.ManualStockAvailable+product.AutoStockAvailable
+	}
 }
 
 func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, userID int64, slug string) {
@@ -1480,8 +1505,7 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, 
 	title := localizedValue(product.Title, lang)
 	description := localizedValue(product.Description, lang)
 	if description == "" { description = localizedValue(product.Content, lang) }
-	stock := product.ManualStockAvailable + product.AutoStockAvailable
-	if product.IsSoldOut { stock = 0 }
+	stock := productAvailableStock(product, nil)
 	currency := envOr("CURRENCY_SYMBOL", "¥")
 	message := fmt.Sprintf("📦 %s\n\n%s\n\n📋 规格：", title, description)
 	sessionID, sessionErr := b.createPurchaseSession(userID, slug, product.CategoryID, 0)
@@ -1490,7 +1514,8 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, 
 		for _, sku := range product.SKUs {
 			if !sku.IsActive || sku.IsSoldOut { continue }
 			spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
-			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%d", spec, currency, sku.PriceAmount, stock)
+			skuStock := productAvailableStock(product, &sku)
+			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPrice(sku), stockDisplay(skuStock))
 			if len(label) > 60 { label = label[:57] + "..." }
 			if sessionErr == nil { rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}}) }
 		}
@@ -1542,12 +1567,12 @@ func selectedSKU(product MallProduct, id uint) (MallSKU, bool) { for _, sku := r
 func (b *Bot) sendSKUChoices(ctx context.Context, chatID int64, lang string, userID, sessionID int64, product MallProduct) {
 	rows := [][]InlineKeyboardButton{}
 	currency := envOr("CURRENCY_SYMBOL", "¥")
-	stock := product.ManualStockAvailable + product.AutoStockAvailable
-	if product.IsSoldOut { stock = 0 }
+	stock := productAvailableStock(product, nil)
 	for _, sku := range product.SKUs {
 		if !sku.IsActive || sku.IsSoldOut { continue }
 		spec := strings.ReplaceAll(formatSKUSpec(sku), ": ", " ")
-		label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%d", spec, currency, sku.PriceAmount, stock)
+		skuStock := productAvailableStock(product, &sku)
+			label := fmt.Sprintf("%s · %s%s💳 · 📦 库存:%s", spec, currency, effectiveSKUPrice(sku), stockDisplay(skuStock))
 		if len(label) > 60 { label = label[:57] + "..." }
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("purchase:sku:%d:%d", sessionID, sku.ID)}})
 	}
@@ -1570,12 +1595,12 @@ func (b *Bot) showPurchaseQuantity(ctx context.Context, chatID int64, lang strin
 	minQty, maxQty := product.MinPurchaseQuantity, product.MaxPurchaseQuantity
 	if minQty < 1 { minQty = 1 }; if maxQty < minQty { maxQty = 99 }
 	if product.IsSoldOut { b.sendText(ctx, chatID, localized(lang, "sold_out")); return }
-	price := product.PriceAmount
+	price := lowestProductPrice(product)
 	spec := "DEFAULT"
 	if len(product.SKUs) > 0 {
 		sku, ok := selectedSKU(product, session.SKUID)
 		if !ok || !sku.IsActive || sku.IsSoldOut { b.sendSKUChoices(ctx, chatID, lang, userID, sessionID, product); return }
-		price = sku.PriceAmount
+		price = effectiveSKUPrice(sku)
 		spec = formatSKUSpec(sku)
 	}
 	if session.Quantity < minQty { session.Quantity = minQty }; if session.Quantity > maxQty { session.Quantity = maxQty }
@@ -2429,11 +2454,28 @@ func (b *Bot) sendText(ctx context.Context, chatID int64, text string) {
 }
 
 func (b *Bot) send(ctx context.Context, chatID int64, text string, markup ReplyMarkup) error {
+	_, err := b.sendTracked(ctx, chatID, text, markup)
+	return err
+}
+func (b *Bot) sendTracked(ctx context.Context, chatID int64, text string, markup ReplyMarkup) (int, error) {
 	payload := map[string]any{"chat_id": chatID, "text": text}
-	if len(markup.InlineKeyboard) > 0 {
-		payload["reply_markup"] = markup
+	if len(markup.InlineKeyboard) > 0 { payload["reply_markup"] = markup }
+	var sent Message
+	if err := b.api(ctx, "sendMessage", payload, &sent); err != nil { return 0, err }
+	return sent.MessageID, nil
+}
+func (b *Bot) deleteMessage(ctx context.Context, chatID int64, messageID int) {
+	if messageID > 0 { if err := b.api(ctx, "deleteMessage", map[string]any{"chat_id":chatID,"message_id":messageID}, nil); err != nil { log.Printf("delete payment message %d: %v",messageID,err) } }
+}
+func (b *Bot) sendPaymentQR(ctx context.Context, chatID int64, qrCode, caption string, markup ReplyMarkup) (int, error) {
+	qrCode = strings.TrimSpace(qrCode)
+	if strings.HasPrefix(qrCode,"https://") || strings.HasPrefix(qrCode,"http://") {
+		payload:=map[string]any{"chat_id":chatID,"photo":qrCode,"caption":caption}
+		if len(markup.InlineKeyboard)>0 { payload["reply_markup"]=markup }
+		var sent Message
+		if err:=b.api(ctx,"sendPhoto",payload,&sent);err==nil{return sent.MessageID,nil}else{log.Printf("send QR photo: %v",err)}
 	}
-	return b.api(ctx, "sendMessage", payload, nil)
+	return b.sendTracked(ctx,chatID,caption,markup)
 }
 
 func (b *Bot) editMessage(ctx context.Context, chatID int64, messageID int, text string, markup ReplyMarkup) error {
