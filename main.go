@@ -673,6 +673,10 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 		b.answerCallback(ctx, q.ID, "")
 		orderNo := strings.TrimPrefix(q.Data, "orders:view:")
 		if orderNo != "" { b.sendOrderDetail(ctx, chatID, lang, q.From.ID, orderNo) }
+	case strings.HasPrefix(q.Data, "orders:refresh:"):
+		b.answerCallback(ctx, q.ID, "正在查询最新订单状态")
+		orderNo := strings.TrimPrefix(q.Data, "orders:refresh:")
+		if orderNo != "" { b.sendOrderDetail(ctx, chatID, lang, q.From.ID, orderNo) }
 	case strings.HasPrefix(q.Data, "orders:filter:"):
 		b.answerCallback(ctx, q.ID, "")
 		parts := strings.Split(q.Data, ":")
@@ -1239,8 +1243,7 @@ func (b *Bot) sendOrderDetail(ctx context.Context, chatID int64, lang string, us
 		return
 	}
 
-	// If this order was created in the bot, capture its latest payment before
-	// displaying the detail so the status is refreshed when the user opens it.
+	// Refresh the payment status before displaying the latest order state.
 	var sessionID int64
 	var paymentID int64
 	err := b.db.QueryRow("SELECT id, payment_id FROM purchase_sessions WHERE telegram_id=? AND order_no=? ORDER BY id DESC LIMIT 1", userID, orderNo).Scan(&sessionID, &paymentID)
@@ -1261,23 +1264,21 @@ func (b *Bot) sendOrderDetail(ctx context.Context, chatID int64, lang string, us
 		}
 	}
 
-	message := fmt.Sprintf("%s\n\n%s: %s\n%s: %s\n%s: %s %s",
-		localized(lang, "order_details"), localized(lang, "order_number"), order.OrderNo,
-		localized(lang, "order_status"), order.Status, localized(lang, "total_amount"), order.TotalAmount, order.Currency)
-	if order.Fulfillment != nil {
-		if order.Fulfillment.Status != "" {
-			message += "\n" + localized(lang, "fulfillment_status") + ": " + order.Fulfillment.Status
-		}
-		if strings.TrimSpace(order.Fulfillment.Payload) != "" {
-			message += "\n\n" + localized(lang, "delivery_content") + ":\n" + order.Fulfillment.Payload
-		}
+	currency := strings.TrimSpace(order.Currency)
+	if currency == "" { currency = "CNY" }
+	symbol := "¥"
+	switch strings.ToUpper(currency) {
+	case "USD": symbol = "$"
+	case "TWD": symbol = "NT$"
+	case "EUR": symbol = "€"
 	}
-	rows := [][]InlineKeyboardButton{}
-	if err == nil && sessionID > 0 && order.Status == "pending_payment" {
-		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "check_payment"), CallbackData: fmt.Sprintf("purchase:check:%d", sessionID)}})
-		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "retry_payment"), CallbackData: fmt.Sprintf("purchase:retry:%d", sessionID)}})
+	message := fmt.Sprintf("📦 订单状态\n\n📋 订单号: %s\n💰 金额: %s%s\n📊 状态: %s",
+		order.OrderNo, symbol, order.TotalAmount, orderStatusLabel(order.Status))
+
+	rows := [][]InlineKeyboardButton{
+		{{Text: "🔄🔍查看订单状态", CallbackData: "orders:refresh:" + orderNo}},
+		{{Text: "≪返回主菜单", CallbackData: "menu:home"}},
 	}
-	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "orders"), CallbackData: "menu:orders"}, {Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
 }
 
