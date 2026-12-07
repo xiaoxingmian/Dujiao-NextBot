@@ -196,6 +196,7 @@ type MallSiteConfig struct {
 	Currency string `json:"currency"`
 	Languages []string `json:"languages"`
 	Affiliate struct {
+		Enabled bool `json:"enabled"`
 		MinWithdrawAmount *float64 `json:"min_withdraw_amount"`
 		WithdrawChannels []string `json:"withdraw_channels"`
 	} `json:"affiliate"`
