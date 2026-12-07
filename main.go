@@ -1813,7 +1813,7 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 	if len(product.SKUs)>0{sku,ok:=selectedSKU(product,session.SKUID);if !ok||!sku.IsActive||sku.IsSoldOut{b.sendSKUChoices(ctx,chatID,lang,userID,sessionID,product);return};stock=productAvailableStock(product,&sku)}
 	minQty:=product.MinPurchaseQuantity;if minQty<1{minQty=1}
 	if stock==0||(stock>0&&stock<minQty)||session.Quantity<minQty||(stock>0&&session.Quantity>stock){b.sendText(ctx,chatID,localized(lang,"sold_out"));return}
-	if product.FulfillmentType=="manual" && len(product.ManualFormSchema)>0 && (strings.TrimSpace(session.ManualFormJSON)=="" || strings.TrimSpace(session.ManualFormJSON)=="{}") {
+	if product.FulfillmentType=="manual" && hasManualFormFields(product.ManualFormSchema) && (strings.TrimSpace(session.ManualFormJSON)=="" || strings.TrimSpace(session.ManualFormJSON)=="{}") {
 		b.beginManualForm(ctx, chatID, lang, userID, sessionID, product)
 		return
 	}
@@ -1834,7 +1834,7 @@ func (b *Bot) confirmPurchasePreview(ctx context.Context, chatID int64, lang str
 		}
 	}
 	for _,ch:=range channels{if ch.ID==0{continue};name:=strings.TrimSpace(ch.Name);if name==""{name=ch.ProviderType+"/"+ch.ChannelType};rows=append(rows,[]InlineKeyboardButton{{Text:name,CallbackData:fmt.Sprintf("purchase:channel:%d:%d",sessionID,ch.ID)}})}
-	if product.FulfillmentType == "manual" && len(product.ManualFormSchema) > 0 && strings.TrimSpace(session.ManualFormJSON) != "" && strings.TrimSpace(session.ManualFormJSON) != "{}" {
+	if product.FulfillmentType == "manual" && hasManualFormFields(product.ManualFormSchema) && strings.TrimSpace(session.ManualFormJSON) != "" && strings.TrimSpace(session.ManualFormJSON) != "{}" {
 		rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"manual_form_edit"),CallbackData:fmt.Sprintf("manual:edit:%d",session.ID)}})
 	}
 	rows=append(rows,[]InlineKeyboardButton{{Text:localized(lang,"back_quantity"),CallbackData:fmt.Sprintf("buy:%d",session.ID)}})
@@ -1853,6 +1853,10 @@ type ManualFormField struct {
 	Max *float64
 	MaxLen *int
 	Options []any
+}
+
+func hasManualFormFields(schema map[string]any) bool {
+	return len(parseManualFormFields(schema)) > 0
 }
 
 func parseManualFormFields(schema map[string]any) []ManualFormField {
