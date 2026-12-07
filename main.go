@@ -722,7 +722,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	case strings.HasPrefix(q.Data, "affiliate:withdraw-channel:"):
 		b.answerCallback(ctx, q.ID, "")
 		channel := strings.TrimPrefix(q.Data, "affiliate:withdraw-channel:")
-		if channel == "USDT" || channel == "支付宝" { b.setAffiliateWithdrawChannel(ctx, chatID, q.From.ID, lang, channel) }
+		b.setAffiliateWithdrawChannel(ctx, chatID, q.From.ID, lang, channel)
 	case q.Data == "affiliate:cancel-withdraw":
 		b.answerCallback(ctx, q.ID, "")
 		b.clearAffiliateWithdrawSession(q.From.ID)
@@ -970,11 +970,20 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 	}
 	link := b.affiliateURL(d)
 	if b.username != "" && d.AffiliateCode != "" { link = fmt.Sprintf("https://t.me/%s?start=aff_%s", b.username, d.AffiliateCode) }
-	message := fmt.Sprintf("%s\n\n%s: %s\n\n%s: %s\n\n%s: %d\n%s: %d\n%s: %.2f%%\n%s: ¥%s\n%s: ¥%s\n%s: ¥%s\n\n%s: ¥100.00, %s: USDT / Alipay\n\n%s",
+	configLine := fmt.Sprintf("\n\n%s: -, %s: -", pageText(lang, "affiliate_min"), pageText(lang, "affiliate_channels"))
+	if site, configErr := b.mall.SiteConfig(ctx); configErr == nil {
+		channels := normalizeAffiliateChannels(site.Affiliate.WithdrawChannels)
+		channelText := strings.Join(channels, " / ")
+		if channelText == "" { channelText = "-" }
+		minText := "-"
+		if site.Affiliate.MinWithdrawAmount != nil && *site.Affiliate.MinWithdrawAmount > 0 { minText = fmt.Sprintf("%.2f", *site.Affiliate.MinWithdrawAmount) }
+		configLine = fmt.Sprintf("\n\n%s: %s, %s: %s", pageText(lang, "affiliate_min"), minText, pageText(lang, "affiliate_channels"), channelText)
+	} else { log.Printf("load public affiliate config: %v", configErr) }
+	message := fmt.Sprintf("%s\n\n%s: %s\n\n%s: %s\n\n%s: %d\n%s: %d\n%s: %.2f%%\n%s: ¥%s\n%s: ¥%s\n%s: ¥%s%s\n\n%s",
 		pageText(lang,"affiliate_title"), pageText(lang,"affiliate_id"), d.AffiliateCode, pageText(lang,"affiliate_link"), link,
 		pageText(lang,"affiliate_clicks"), d.ClickCount, pageText(lang,"affiliate_orders"), d.ValidOrderCount, pageText(lang,"affiliate_conversion"), d.ConversionRate,
 		pageText(lang,"affiliate_pending"), d.PendingCommission, pageText(lang,"affiliate_available"), d.AvailableCommission, pageText(lang,"affiliate_withdrawn"), d.WithdrawnCommission,
-		pageText(lang,"affiliate_min"), pageText(lang,"affiliate_channels"), pageText(lang,"affiliate_share_tip"))
+		configLine, pageText(lang,"affiliate_share_tip"))
 	rows := [][]InlineKeyboardButton{
 		{{Text: pageText(lang, "affiliate_commissions"), CallbackData: "affiliate:commissions"}, {Text: pageText(lang, "affiliate_withdraws"), CallbackData: "affiliate:withdraws"}},
 		{{Text: pageText(lang, "affiliate_share"), CallbackData: "affiliate:share"}},
@@ -1025,25 +1034,50 @@ func (b *Bot) hasAffiliateWithdrawSession(userID int64) bool {
 }
 func (b *Bot) clearAffiliateWithdrawSession(userID int64) { _, _ = b.db.Exec("DELETE FROM affiliate_withdraw_sessions WHERE telegram_id=?", userID) }
 func (b *Bot) beginAffiliateWithdraw(ctx context.Context, chatID, userID int64, lang string) {
+	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
 	token := b.getMallToken(userID)
+	if token == "" { b.sendText(ctx, chatID, localized(lang, "orders_login_required")); return }
 	d, err := b.mall.AffiliateDashboard(ctx, token)
 	if err != nil { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
 	if d.AvailableCommission == "" || d.AvailableCommission == "0" || d.AvailableCommission == "0.00" {
-		_ = b.send(ctx, chatID, "💸提现申请\n\n💰 可提现佣金: ¥"+envOr("AFFILIATE_MIN_WITHDRAW_AMOUNT", "100.00")+"\n最低提现金额: ¥100.00\n\n当前暂无可提现佣金，请先等待佣金转为可提现后再申请。", ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:"🏦提现记录", CallbackData:"affiliate:withdraws"}},{{Text:"↩️返回返利中心", CallbackData:"menu:affiliate"}},{{Text:"≪返回主菜单", CallbackData:"menu:home"}}}})
+		_ = b.send(ctx, chatID, "💸提现申请\n\n当前暂无可提现佣金，请先等待佣金转为可提现后再申请。", ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:"🏦提现记录", CallbackData:"affiliate:withdraws"}},{{Text:"↩️返回返利中心", CallbackData:"menu:affiliate"}},{{Text:"≪返回主菜单", CallbackData:"menu:home"}}}})
 		return
 	}
 	_, _ = b.db.Exec("INSERT INTO affiliate_withdraw_sessions(telegram_id,stage) VALUES(?,'amount') ON CONFLICT(telegram_id) DO UPDATE SET stage='amount',amount='',channel=''", userID)
-	_ = b.send(ctx, chatID, "💸请输入提现金额（最低 ¥100.00）：", ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:"取消", CallbackData:"affiliate:cancel-withdraw"}}}})
+	prompt := "💸请输入提现金额："
+	if site, configErr := b.mall.SiteConfig(ctx); configErr == nil && site.Affiliate.MinWithdrawAmount != nil && *site.Affiliate.MinWithdrawAmount > 0 {
+		prompt = fmt.Sprintf("💸请输入提现金额（最低 %.2f）：", *site.Affiliate.MinWithdrawAmount)
+	}
+	_ = b.send(ctx, chatID, prompt, ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:"取消", CallbackData:"affiliate:cancel-withdraw"}}}})
 }
+
 func (b *Bot) receiveAffiliateWithdrawInput(ctx context.Context, chatID, userID int64, lang, value string) {
 	var stage, amount, channel string
 	if err := b.db.QueryRow("SELECT stage,amount,channel FROM affiliate_withdraw_sessions WHERE telegram_id=?", userID).Scan(&stage,&amount,&channel); err != nil { return }
 	switch stage {
 	case "amount":
-		v, err := strconv.ParseFloat(value,64)
-		if err != nil || v < 100 { b.sendText(ctx,chatID,"金额格式不正确，最低提现金额为 ¥100.00，请重新输入。"); return }
+		v, err := strconv.ParseFloat(strings.TrimSpace(value),64)
+		if err != nil || v <= 0 { b.sendText(ctx,chatID,"金额格式不正确，请输入大于 0 的金额。"); return }
+		if site, configErr := b.mall.SiteConfig(ctx); configErr == nil && site.Affiliate.MinWithdrawAmount != nil && v < *site.Affiliate.MinWithdrawAmount {
+			b.sendText(ctx,chatID,fmt.Sprintf("金额低于商城设置的最低提现金额 %.2f，请重新输入。", *site.Affiliate.MinWithdrawAmount)); return
+		}
 		_, _ = b.db.Exec("UPDATE affiliate_withdraw_sessions SET amount=?,stage='channel' WHERE telegram_id=?",fmt.Sprintf("%.2f",v),userID)
-		_ = b.send(ctx,chatID,"请选择提现渠道：",ReplyMarkup{InlineKeyboard:[][]InlineKeyboardButton{{{Text:"USDT",CallbackData:"affiliate:withdraw-channel:USDT"}},{{Text:"支付宝",CallbackData:"affiliate:withdraw-channel:支付宝"}},{{Text:"取消",CallbackData:"affiliate:cancel-withdraw"}}}})
+		site, configErr := b.mall.SiteConfig(ctx)
+		if configErr != nil { log.Printf("load affiliate withdraw channels: %v", configErr); b.sendText(ctx,chatID,localized(lang,"api_error")); return }
+		channels := normalizeAffiliateChannels(site.Affiliate.WithdrawChannels)
+		if len(channels) == 0 {
+			_ = b.send(ctx,chatID,"请输入提现渠道名称：",ReplyMarkup{InlineKeyboard:[][]InlineKeyboardButton{{{Text:"取消",CallbackData:"affiliate:cancel-withdraw"}}}})
+			return
+		}
+		rows := make([][]InlineKeyboardButton,0,len(channels)+1)
+		for _, item := range channels { rows = append(rows, []InlineKeyboardButton{{Text:item,CallbackData:"affiliate:withdraw-channel:"+item}}) }
+		rows = append(rows, []InlineKeyboardButton{{Text:"取消",CallbackData:"affiliate:cancel-withdraw"}})
+		_ = b.send(ctx,chatID,"请选择提现渠道：",ReplyMarkup{InlineKeyboard:rows})
+	case "channel":
+		channel = strings.TrimSpace(value)
+		if channel == "" { b.sendText(ctx,chatID,"提现渠道不能为空，请重新输入。"); return }
+		_, _ = b.db.Exec("UPDATE affiliate_withdraw_sessions SET channel=?,stage='account' WHERE telegram_id=? AND stage='channel'",channel,userID)
+		_ = b.send(ctx,chatID,"请输入"+channel+"收款账号：",ReplyMarkup{InlineKeyboard:[][]InlineKeyboardButton{{{Text:"取消",CallbackData:"affiliate:cancel-withdraw"}}}})
 	case "account":
 		_ = b.db.QueryRow("SELECT amount,channel FROM affiliate_withdraw_sessions WHERE telegram_id=?",userID).Scan(&amount,&channel)
 		if strings.TrimSpace(value)=="" { b.sendText(ctx,chatID,"收款账号不能为空，请重新输入。"); return }
@@ -1053,7 +1087,27 @@ func (b *Bot) receiveAffiliateWithdrawInput(ctx context.Context, chatID, userID 
 		_ = b.send(ctx,chatID,"✅提现申请已提交，等待后台审核。",ReplyMarkup{InlineKeyboard:[][]InlineKeyboardButton{{{Text:"🏦提现记录",CallbackData:"affiliate:withdraws"}},{{Text:"↩️返回返利中心",CallbackData:"menu:affiliate"}}}})
 	}
 }
+
+func normalizeAffiliateChannels(values []string) []string {
+	seen := make(map[string]bool)
+	channels := make([]string, 0, len(values))
+	for _, value := range values {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] { continue }
+		seen[value] = true
+		channels = append(channels, value)
+	}
+	return channels
+}
+
 func (b *Bot) setAffiliateWithdrawChannel(ctx context.Context, chatID, userID int64, lang, channel string) {
+	if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
+	channel = strings.TrimSpace(channel)
+	site, err := b.mall.SiteConfig(ctx)
+	if err != nil { b.sendText(ctx,chatID,localized(lang,"api_error")); return }
+	valid := false
+	for _, allowed := range normalizeAffiliateChannels(site.Affiliate.WithdrawChannels) { if channel == allowed { valid = true; break } }
+	if !valid { b.sendText(ctx,chatID,"该提现渠道已不可用，请重新选择。"); return }
 	res,err:=b.db.Exec("UPDATE affiliate_withdraw_sessions SET channel=?,stage='account' WHERE telegram_id=? AND stage='channel'",channel,userID)
 	if err!=nil { b.sendText(ctx,chatID,localized(lang,"api_error")); return }
 	n,_:=res.RowsAffected(); if n==0 { b.sendText(ctx,chatID,"提现流程已过期，请重新申请。"); return }
