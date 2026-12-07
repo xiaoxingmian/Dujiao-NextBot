@@ -564,7 +564,7 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 			if len(code) >= 4 && len(code) <= 32 { _, _ = b.db.Exec("UPDATE users SET pending_invite_code=? WHERE telegram_id=?", code, msg.From.ID) }
 		}
 		if lang := b.getLanguage(msg.From.ID); lang == "" {
-			b.sendLanguagePicker(ctx, msg.Chat.ID)
+			b.sendLanguagePicker(ctx, msg.Chat.ID, b.getLanguage(msg.From.ID))
 		} else {
 			b.sendHome(ctx, msg.Chat.ID, lang, msg.From)
 		}
@@ -646,7 +646,7 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 	}
 }
 
-func (b *Bot) sendLanguagePicker(ctx context.Context, chatID int64) {
+func (b *Bot) sendLanguagePicker(ctx context.Context, chatID int64, lang string) {
 	text := "🌐 请选择您的语言 / Please select your language:"
 	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
 		{
@@ -1673,7 +1673,7 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, us
 	if pagination.Total >= 5 {
 		if page > 1 { nav = append(nav, InlineKeyboardButton{Text: buttonText(lang, "previous_page"), CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page-1)}) }
 		if pagination.TotalPage > 0 { nav = append(nav, InlineKeyboardButton{Text: fmt.Sprintf("%d/%d", page, pagination.TotalPage), CallbackData: "products:pageinfo"}) }
-		if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "下一页 ▶️", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page+1)}) }
+		if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: buttonText(lang, "next_page"), CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page+1)}) }
 		if len(nav) > 0 { rows = append(rows, nav) }
 	}
 	rows = append(rows, []InlineKeyboardButton{{Text: buttonText(lang, "back_categories"), CallbackData: "products:back"}, {Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
@@ -1808,7 +1808,7 @@ func (b *Bot) sendProductDetail(ctx context.Context, chatID int64, lang string, 
 		}
 	} else if !product.IsSoldOut && sessionErr == nil {
 		minQty:=product.MinPurchaseQuantity;if minQty<1{minQty=1};stock:=productAvailableStock(product,nil)
-		if stock<0 || stock>=minQty { rows = append(rows, []InlineKeyboardButton{{Text: fmt.Sprintf("立即购买 · %s%s", currency, effectiveProductPrice(product,profile.MemberLevelID)), CallbackData: fmt.Sprintf("buy:%d", sessionID)}}) }
+		if stock<0 || stock>=minQty { rows = append(rows, []InlineKeyboardButton{{Text: fmt.Sprintf("%s · %s%s", buttonText(lang, "buy_now"), currency, effectiveProductPrice(product,profile.MemberLevelID)), CallbackData: fmt.Sprintf("buy:%d", sessionID)}}) }
 	}
 	rows = append(rows, []InlineKeyboardButton{{Text: buttonText(lang, "back_products"), CallbackData: fmt.Sprintf("products:category:%d", product.CategoryID)}})
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
