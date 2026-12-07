@@ -1028,7 +1028,27 @@ func (b *Bot) shareAffiliateLink(ctx context.Context, chatID int64, lang string,
 	link := b.affiliateURL(d)
 	if b.username != "" && d.AffiliateCode != "" { link = fmt.Sprintf("https://t.me/%s?start=aff_%s", b.username, d.AffiliateCode) }
 	if link == "" { b.sendText(ctx, chatID, localized(lang, "api_error")); return }
-	_ = b.send(ctx, chatID, link+"\n这是我的专属邀请链接，欢迎通过这个 Bot 下单。", ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:"↩️返回返利中心", CallbackData:"menu:affiliate"}}}})
+
+	shareText := "这是我的专属邀请链接，欢迎通过这个 Bot 下单。"
+	prompt := "点击下方按钮，选择 Telegram 好友或群组发送邀请链接。"
+	backText := "↩️返回返利中心"
+	switch lang {
+	case "zh-TW":
+		shareText = "這是我的專屬邀請連結，歡迎透過這個 Bot 下單。"
+		prompt = "點擊下方按鈕，選擇 Telegram 好友或群組傳送邀請連結。"
+		backText = "↩️返回推廣返利"
+	case "en-US":
+		shareText = "This is my personal invitation link. Feel free to place an order through this bot."
+		prompt = "Tap the button below to choose a Telegram contact or group to share your referral link."
+		backText = "↩️Back to affiliate center"
+	}
+
+	shareURL := "https://t.me/share/url?url=" + url.QueryEscape(link) + "&text=" + url.QueryEscape(shareText)
+	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
+		{{Text: pageText(lang, "affiliate_share"), URL: shareURL}},
+		{{Text: backText, CallbackData: "menu:affiliate"}},
+	}}
+	_ = b.send(ctx, chatID, prompt, markup)
 }
 
 func (b *Bot) hasAffiliateWithdrawSession(userID int64) bool {
