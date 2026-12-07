@@ -987,9 +987,17 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 		pageText(lang,"affiliate_clicks"), d.ClickCount, pageText(lang,"affiliate_orders"), d.ValidOrderCount, pageText(lang,"affiliate_conversion"), d.ConversionRate,
 		pageText(lang,"affiliate_pending"), d.PendingCommission, pageText(lang,"affiliate_available"), d.AvailableCommission, pageText(lang,"affiliate_withdrawn"), d.WithdrawnCommission,
 		configLine, pageText(lang,"affiliate_share_tip"))
+	shareText := "这是我的专属邀请链接，欢迎通过这个 Bot 下单。"
+	switch lang {
+	case "zh-TW":
+		shareText = "這是我的專屬邀請連結，歡迎透過這個 Bot 下單。"
+	case "en-US":
+		shareText = "This is my personal invitation link. Feel free to place an order through this bot."
+	}
+	shareURL := "https://t.me/share/url?url=" + url.QueryEscape(link) + "&text=" + url.QueryEscape(shareText)
 	rows := [][]InlineKeyboardButton{
 		{{Text: pageText(lang, "affiliate_commissions"), CallbackData: "affiliate:commissions"}, {Text: pageText(lang, "affiliate_withdraws"), CallbackData: "affiliate:withdraws"}},
-		{{Text: pageText(lang, "affiliate_share"), CallbackData: "affiliate:share"}},
+		{{Text: pageText(lang, "affiliate_share"), URL: shareURL}},
 		{{Text: pageText(lang, "affiliate_withdraw"), CallbackData: "affiliate:withdraw"}},
 		{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}},
 	}
