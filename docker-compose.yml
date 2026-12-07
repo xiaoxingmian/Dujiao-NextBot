@@ -1,8 +1,6 @@
 services:
   dujiao-next-bot:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ghcr.io/xiaoxingmian/dujiao-nextbot:latest
     container_name: dujiao-next-bot
     restart: unless-stopped
     env_file:
