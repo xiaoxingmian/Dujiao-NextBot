@@ -87,3 +87,26 @@ func TestManualFormLocalizedLabels(t *testing.T) {
 	option := map[string]any{"value":"email","label":map[string]any{"zh-CN":"邮箱","zh-TW":"電子郵件","en-US":"Email"}}
 	if got := manualOptionLabel(option,"en-US"); got != "Email" { t.Fatalf("English option label = %q",got) }
 }
+
+
+func TestHasManualFormFields(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema map[string]any
+		want   bool
+	}{
+		{"no schema", nil, false},
+		{"empty schema", map[string]any{}, false},
+		{"empty fields", map[string]any{"fields": []any{}}, false},
+		{"invalid field entry", map[string]any{"fields": []any{"not-an-object"}}, false},
+		{"field without key", map[string]any{"fields": []any{map[string]any{"type": "text"}}}, false},
+		{"configured field", map[string]any{"fields": []any{map[string]any{"key": "receiver_name", "type": "text"}}}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := hasManualFormFields(tt.schema); got != tt.want {
+				t.Fatalf("hasManualFormFields() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
