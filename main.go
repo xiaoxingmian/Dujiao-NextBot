@@ -569,11 +569,11 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 			b.sendHome(ctx, msg.Chat.ID, lang, msg.From)
 		}
 	case "/language":
-		b.sendLanguagePicker(ctx, msg.Chat.ID)
+		b.sendLanguagePicker(ctx, msg.Chat.ID, b.getLanguage(msg.From.ID))
 	case "/help":
 		lang := b.getLanguage(msg.From.ID)
 		if lang == "" {
-			b.sendLanguagePicker(ctx, msg.Chat.ID)
+			b.sendLanguagePicker(ctx, msg.Chat.ID, lang)
 			return
 		}
 		b.sendHelpCenter(ctx, msg.Chat.ID, lang)
@@ -638,7 +638,7 @@ func (b *Bot) handleMessage(ctx context.Context, msg *Message) {
 		if strings.TrimSpace(msg.Text) != "" {
 			lang := b.getLanguage(msg.From.ID)
 			if lang == "" {
-				b.sendLanguagePicker(ctx, msg.Chat.ID)
+				b.sendLanguagePicker(ctx, msg.Chat.ID, lang)
 			} else {
 				b.sendText(ctx, msg.Chat.ID, localized(lang, "unknown"))
 			}
@@ -692,7 +692,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	switch {
 	case q.Data == "menu:language":
 		b.answerCallback(ctx, q.ID, "")
-		b.sendLanguagePicker(ctx, chatID)
+		b.sendLanguagePicker(ctx, chatID, lang)
 	case q.Data == "menu:home":
 		b.answerCallback(ctx, q.ID, "")
 		b.sendHome(ctx, chatID, lang, q.From)
