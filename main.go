@@ -1865,7 +1865,9 @@ func parseManualFormFields(schema map[string]any) []ManualFormField {
 	fields := make([]ManualFormField, 0, len(raw))
 	for _, item := range raw {
 		m, ok := item.(map[string]any); if !ok { continue }
-		f := ManualFormField{Key: strings.TrimSpace(fmt.Sprint(m["key"])), Type: strings.ToLower(strings.TrimSpace(fmt.Sprint(m["type"])))}
+		key, ok := m["key"].(string)
+		if !ok || strings.TrimSpace(key) == "" { continue }
+		f := ManualFormField{Key: strings.TrimSpace(key), Type: strings.ToLower(strings.TrimSpace(fmt.Sprint(m["type"])))}
 		f.Required, _ = m["required"].(bool)
 		switch label := m["label"].(type) {
 		case string: f.LabelText = label
