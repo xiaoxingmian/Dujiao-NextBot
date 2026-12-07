@@ -2214,7 +2214,7 @@ func (b *Bot) createProductOrder(ctx context.Context, chatID int64, lang string,
 	res,err:=b.db.Exec("UPDATE purchase_sessions SET order_created=1 WHERE id=? AND telegram_id=? AND order_created=0",sessionID,userID);if err!=nil{b.sendText(ctx,chatID,localized(lang,"api_error"));return}
 	changed,_:=res.RowsAffected();if changed==0{b.sendText(ctx,chatID,localized(lang,"order_creation_in_progress"));return}
 	product,err:=b.mall.Product(ctx,session.ProductSlug);if err!=nil{_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID);b.sendText(ctx,chatID,localized(lang,"api_error"));return}
-	if product.FulfillmentType=="manual" && len(product.ManualFormSchema)>0 && (strings.TrimSpace(session.ManualFormJSON)=="" || strings.TrimSpace(session.ManualFormJSON)=="{}") {
+	if product.FulfillmentType=="manual" && hasManualFormFields(product.ManualFormSchema) && (strings.TrimSpace(session.ManualFormJSON)=="" || strings.TrimSpace(session.ManualFormJSON)=="{}") {
 		_,_=b.db.Exec("UPDATE purchase_sessions SET order_created=0 WHERE id=? AND telegram_id=?",sessionID,userID)
 		b.beginManualForm(ctx,chatID,lang,userID,sessionID,product)
 		return
