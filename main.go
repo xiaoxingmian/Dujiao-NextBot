@@ -394,6 +394,7 @@ func (b *Bot) processPaymentReminders(ctx context.Context) {
 			// fulfillment data. Keep polling until the result is actually delivered.
 			if item.deliveryNotified == 0 {
 				sections := collectOrderDeliveries(order, lang)
+				if item.manualDelivery == 1 && !manualDeliveryResultReady(order) { sections = nil }
 				if len(sections) > 0 {
 					markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{{{Text:localized(lang,"order_details"),CallbackData:fmt.Sprintf("purchase:check:%d",item.sessionID)}}}}
 					if err := b.sendDeliveryResult(ctx,item.chatID,lang,order.OrderNo,sections,markup); err != nil { log.Printf("send fulfillment result for %s: %v",item.orderNo,err); continue }
@@ -1376,6 +1377,29 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 }
 
 // formatDeliveryData renders the structured fulfillment data returned by Dujiao-Next.
+// manualDeliveryResultReady prevents a manual order from being marked as notified
+// while its fulfillment is still being processed and no result has been attached.
+func manualDeliveryResultReady(order MallOrderDetail) bool {
+	ready := false
+	var walk func(MallOrderDetail)
+	walk = func(current MallOrderDetail) {
+		if ready { return }
+		if current.Fulfillment != nil {
+			delivery := strings.TrimSpace(current.Fulfillment.Payload)
+			if delivery == "" { delivery = strings.TrimSpace(formatDeliveryData(current.Fulfillment.DeliveryData)) }
+			if delivery != "" { ready = true; return }
+			switch strings.ToLower(strings.TrimSpace(current.Fulfillment.Status)) {
+			case "completed", "complete", "success", "succeeded", "delivered", "fulfilled":
+				ready = true
+				return
+			}
+		}
+		for _, child := range current.Children { walk(child) }
+	}
+	walk(order)
+	return ready
+}
+
 func collectOrderDeliveries(order MallOrderDetail, lang string) []string {
 	sections := make([]string, 0)
 	var walk func(MallOrderDetail)
@@ -1885,18 +1909,41 @@ func (b *Bot) cancelManualForm(userID int64) {
 
 func manualFieldLabel(field ManualFormField, lang string) string {
 	if value := strings.TrimSpace(field.Label[lang]); value != "" { return value }
-	if value := strings.TrimSpace(field.Label["zh-CN"]); value != "" { return value }
+	if lang == "zh-TW" {
+		if value := strings.TrimSpace(field.Label["zh-CN"]); value != "" { return value }
+	}
+	if lang == "en-US" {
+		if value := strings.TrimSpace(field.Label["en"]); value != "" { return value }
+	}
 	if value := strings.TrimSpace(field.LabelText); value != "" { return value }
+	if value := strings.TrimSpace(field.Label["zh-CN"]); value != "" { return value }
 	return field.Key
+}
+
+func manualFormOptionalHint(lang string) string {
+	switch lang {
+	case "zh-TW":
+		return "（選填；傳送 - 可略過）"
+	case "en-US":
+		return "(Optional; send - to skip)"
+	default:
+		return "（选填；发送 - 可跳过）"
+	}
 }
 
 func manualOptionLabel(option any, lang string) string {
 	switch v := option.(type) {
-	case string: return v
+	case string:
+		return v
 	case map[string]any:
 		if labels, ok := v["label"].(map[string]any); ok {
-			if x, ok := labels[lang]; ok { return fmt.Sprint(x) }
-			if x, ok := labels["zh-CN"]; ok { return fmt.Sprint(x) }
+			if x, ok := labels[lang]; ok && strings.TrimSpace(fmt.Sprint(x)) != "" { return fmt.Sprint(x) }
+			if lang == "zh-TW" {
+				if x, ok := labels["zh-CN"]; ok && strings.TrimSpace(fmt.Sprint(x)) != "" { return fmt.Sprint(x) }
+			}
+			if lang == "en-US" {
+				if x, ok := labels["en"]; ok && strings.TrimSpace(fmt.Sprint(x)) != "" { return fmt.Sprint(x) }
+			}
 		}
 		if x, ok := v["label"].(string); ok { return x }
 		if x, ok := v["value"]; ok { return fmt.Sprint(x) }
@@ -1916,7 +1963,7 @@ func isManualMultiField(field ManualFormField) bool {
 
 func (b *Bot) promptManualFormField(ctx context.Context, chatID int64, lang string, sessionID int64, field ManualFormField, index, total int, selected []string) {
 	message := fmt.Sprintf("%s (%d/%d)\n%s", localized(lang, "manual_form_prompt"), index+1, total, manualFieldLabel(field, lang))
-	if field.Required { message += " *" } else { message += "\n（选填；发送 - 可跳过）" }
+	if field.Required { message += " *" } else { message += "\n" + manualFormOptionalHint(lang) }
 	if placeholder := localizedValue(field.Placeholder, lang); strings.TrimSpace(placeholder) != "" { message += "\n" + placeholder }
 	session, _ := b.getPurchaseSessionByID(sessionID)
 	current := map[string]any{}
@@ -2198,6 +2245,9 @@ func (b *Bot) checkProductOrder(ctx context.Context, chatID int64, lang string, 
 	if order.Status!="pending_payment" { var paymentMessageID int; _=b.db.QueryRow("SELECT payment_message_id FROM purchase_sessions WHERE id=?",sessionID).Scan(&paymentMessageID); b.deleteMessage(ctx,chatID,paymentMessageID); _,_=b.db.Exec("UPDATE purchase_sessions SET payment_message_id=0 WHERE id=?",sessionID) }
 	message:=fmt.Sprintf("%s\n\n%s: %s\n%s: %s\n%s: %s %s",localized(lang,"order_status_updated"),localized(lang,"order_number"),order.OrderNo,localized(lang,"order_status"),order.Status,localized(lang,"total_amount"),order.TotalAmount,order.Currency)
 	sections := collectOrderDeliveries(order,lang)
+	var manualDelivery int
+	_ = b.db.QueryRow("SELECT manual_delivery FROM purchase_sessions WHERE id=?", sessionID).Scan(&manualDelivery)
+	if manualDelivery == 1 && !manualDeliveryResultReady(order) { sections = nil }
 	rows := [][]InlineKeyboardButton{}
 	if order.Status == "pending_payment" {
 		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "retry_payment"), CallbackData: fmt.Sprintf("purchase:retry:%d", sessionID)}})
