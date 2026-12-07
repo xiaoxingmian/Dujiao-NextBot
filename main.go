@@ -978,7 +978,10 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 		minText := "-"
 		if site.Affiliate.MinWithdrawAmount != nil && *site.Affiliate.MinWithdrawAmount > 0 { minText = fmt.Sprintf("%.2f", *site.Affiliate.MinWithdrawAmount) }
 		configLine = fmt.Sprintf("\n\n%s: %s, %s: %s", pageText(lang, "affiliate_min"), minText, pageText(lang, "affiliate_channels"), channelText)
-	} else { log.Printf("load public affiliate config: %v", configErr) }
+		log.Printf("affiliate public config loaded: min_withdraw_amount=%s withdraw_channels=%q", minText, channelText)
+	} else {
+		log.Printf("load public affiliate config: %v", configErr)
+	}
 	message := fmt.Sprintf("%s\n\n%s: %s\n\n%s: %s\n\n%s: %d\n%s: %d\n%s: %.2f%%\n%s: ¥%s\n%s: ¥%s\n%s: ¥%s%s\n\n%s",
 		pageText(lang,"affiliate_title"), pageText(lang,"affiliate_id"), d.AffiliateCode, pageText(lang,"affiliate_link"), link,
 		pageText(lang,"affiliate_clicks"), d.ClickCount, pageText(lang,"affiliate_orders"), d.ValidOrderCount, pageText(lang,"affiliate_conversion"), d.ConversionRate,
