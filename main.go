@@ -661,6 +661,13 @@ func (b *Bot) sendLanguagePicker(ctx context.Context, chatID int64) {
 	}
 }
 
+type callbackMessageIDKey struct{}
+
+func callbackMessageID(ctx context.Context) int {
+	id, _ := ctx.Value(callbackMessageIDKey{}).(int)
+	return id
+}
+
 func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	if q == nil {
 		return
@@ -668,6 +675,7 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	chatID := q.From.ID
 	if q.Message != nil {
 		chatID = q.Message.Chat.ID
+		ctx = context.WithValue(ctx, callbackMessageIDKey{}, q.Message.MessageID)
 	}
 	if strings.HasPrefix(q.Data, "lang:") {
 		lang := strings.TrimPrefix(q.Data, "lang:")
@@ -1456,9 +1464,7 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("orders:page:%s:%d", ordersStatusKey(status), page+1)}) }
 	if len(nav) > 0 { rows = append(rows, nav) }
 	rows = append(rows, []InlineKeyboardButton{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}})
-	payload := map[string]any{"chat_id": chatID, "text": message.String(), "parse_mode": "HTML"}
-	if len(rows) > 0 { payload["reply_markup"] = ReplyMarkup{InlineKeyboard: rows} }
-	if err := b.api(ctx, "sendMessage", payload, nil); err != nil { log.Printf("send orders: %v", err) }
+	if err := b.sendWithParseMode(ctx, chatID, message.String(), ReplyMarkup{InlineKeyboard: rows}, "HTML"); err != nil { log.Printf("show orders: %v", err) }
 }
 
 // formatDeliveryData renders the structured fulfillment data returned by Dujiao-Next.
@@ -2759,6 +2765,10 @@ func (b *Bot) sendHome(ctx context.Context, chatID int64, lang string, user User
 }
 
 func (b *Bot) sendPhotoCaption(ctx context.Context, chatID int64, photo, caption string, markup ReplyMarkup) error {
+	if messageID := callbackMessageID(ctx); messageID > 0 {
+		if len([]rune(caption)) > 1024 { caption = string([]rune(caption)[:1023]) + "…" }
+		return b.api(ctx, "editMessageCaption", map[string]any{"chat_id": chatID, "message_id": messageID, "caption": caption, "reply_markup": markup}, nil)
+	}
 	// Telegram photo captions are limited to 1024 characters.
 	runes := []rune(caption)
 	if len(runes) > 1024 {
@@ -2782,8 +2792,28 @@ func (b *Bot) sendText(ctx context.Context, chatID int64, text string) {
 }
 
 func (b *Bot) send(ctx context.Context, chatID int64, text string, markup ReplyMarkup) error {
-	_, err := b.sendTracked(ctx, chatID, text, markup)
-	return err
+	return b.sendWithParseMode(ctx, chatID, text, markup, "")
+}
+
+func (b *Bot) sendWithParseMode(ctx context.Context, chatID int64, text string, markup ReplyMarkup, parseMode string) error {
+	if messageID := callbackMessageID(ctx); messageID > 0 {
+		payload := map[string]any{"chat_id": chatID, "message_id": messageID, "text": text, "reply_markup": markup}
+		if parseMode != "" { payload["parse_mode"] = parseMode }
+		if err := b.api(ctx, "editMessageText", payload, nil); err != nil {
+			// The home screen may be a photo with a caption rather than a text message.
+			if strings.Contains(strings.ToLower(err.Error()), "there is no text in the message to edit") {
+				captionPayload := map[string]any{"chat_id": chatID, "message_id": messageID, "caption": text, "reply_markup": markup}
+				if parseMode != "" { captionPayload["parse_mode"] = parseMode }
+				return b.api(ctx, "editMessageCaption", captionPayload, nil)
+			}
+			return err
+		}
+		return nil
+	}
+	payload := map[string]any{"chat_id": chatID, "text": text}
+	if parseMode != "" { payload["parse_mode"] = parseMode }
+	if len(markup.InlineKeyboard) > 0 { payload["reply_markup"] = markup }
+	return b.api(ctx, "sendMessage", payload, nil)
 }
 func (b *Bot) sendTracked(ctx context.Context, chatID int64, text string, markup ReplyMarkup) (int, error) {
 	payload := map[string]any{"chat_id": chatID, "text": text}
