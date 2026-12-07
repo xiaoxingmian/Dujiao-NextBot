@@ -195,6 +195,10 @@ type MallSiteConfig struct {
 	SiteName string `json:"site_name"`
 	Currency string `json:"currency"`
 	Languages []string `json:"languages"`
+	Affiliate struct {
+		MinWithdrawAmount *float64 `json:"min_withdraw_amount"`
+		WithdrawChannels []string `json:"withdraw_channels"`
+	} `json:"affiliate"`
 	Contact struct {
 		Telegram string `json:"telegram"`
 		WhatsApp string `json:"whatsapp"`
