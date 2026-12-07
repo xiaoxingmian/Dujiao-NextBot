@@ -711,6 +711,9 @@ func (b *Bot) handleCallback(ctx context.Context, q *CallbackQuery) {
 	case q.Data == "affiliate:open":
 		b.answerCallback(ctx, q.ID, "")
 		if b.mall == nil { b.sendText(ctx, chatID, localized(lang, "mall_not_configured")); return }
+		site, configErr := b.mall.SiteConfig(ctx)
+		if configErr != nil { log.Printf("check affiliate availability: %v", configErr); b.sendText(ctx, chatID, localized(lang, "api_error")); return }
+		if !site.Affiliate.Enabled { b.sendText(ctx, chatID, "无权限访问"); return }
 		token := b.getMallToken(q.From.ID)
 		if token == "" { b.sendText(ctx, chatID, localized(lang, "orders_login_required")); return }
 		if err := b.mall.OpenAffiliate(ctx, token); err != nil { log.Printf("open affiliate: %v", err); b.sendText(ctx, chatID, localized(lang, "affiliate_open_failed")); return }
