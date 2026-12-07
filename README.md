@@ -1,6 +1,6 @@
 # Dujiao-Next Telegram Bot
 
-面向 [Dujiao-Next](https://github.com/dujiaoshop/dujiao-next) 商城的独立 Telegram Bot 集成项目，使用 Go 开发，通过 Telegram Bot API 与商城接口交互。
+面向 [Dujiao-Next](https://github.com/dujiao-next/dujiao-next) 商城的独立 Telegram Bot 集成项目，使用 Go 开发，通过 Telegram Bot API 与商城接口交互。
 
 **作者：ChatGPT**
 
