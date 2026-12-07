@@ -1649,10 +1649,13 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, us
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: "products:item:" + product.Slug}})
 	}
 	nav := []InlineKeyboardButton{}
-	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "◀️ 上一页", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page-1)}) }
-	if pagination.TotalPage > 0 { nav = append(nav, InlineKeyboardButton{Text: fmt.Sprintf("%d/%d", page, pagination.TotalPage), CallbackData: "products:pageinfo"}) }
-	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "下一页 ▶️", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page+1)}) }
-	if len(nav) > 0 { rows = append(rows, nav) }
+	// Only show pagination controls when the category has at least one full page.
+	if pagination.Total >= 5 {
+		if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "◀️ 上一页", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page-1)}) }
+		if pagination.TotalPage > 0 { nav = append(nav, InlineKeyboardButton{Text: fmt.Sprintf("%d/%d", page, pagination.TotalPage), CallbackData: "products:pageinfo"}) }
+		if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "下一页 ▶️", CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page+1)}) }
+		if len(nav) > 0 { rows = append(rows, nav) }
+	}
 	rows = append(rows, []InlineKeyboardButton{{Text: "≪ 返回分类", CallbackData: "products:back"}, {Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
 	markup := ReplyMarkup{InlineKeyboard: rows}
 	messageText := localized(lang, "product_list_title")
