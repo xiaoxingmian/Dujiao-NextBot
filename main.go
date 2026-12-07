@@ -972,9 +972,9 @@ func pageText(lang, key string) string {
 // buttonText keeps navigation and action labels consistent with each user's selected language.
 func buttonText(lang, key string) string {
 	dict := map[string]map[string]string{
-		"zh-CN": {"back_wallet": "↩️返回钱包", "back_affiliate": "↩️返回返利中心", "withdraw_records": "🏦提现记录", "withdraw_apply": "💸申请提现", "cancel": "取消", "next_page": "下一页 ▶️", "previous_page": "◀️ 上一页", "back_categories": "≪ 返回分类", "back_products": "≪ 返回列表", "input_quantity": "✏️ 输入数量", "confirm_order": "✅ 确认下单", "cancel_order": "❌取消订单", "refresh_order": "🔄🔍查看订单状态", "custom_amount": "✏️自定义金额", "contact_support": "💬 联系客服", "back_help": "◀️返回帮助", "back_product": "↩️ 返回商品", "buy_now": "🛒 立即购买"},
-		"zh-TW": {"back_wallet": "↩️返回錢包", "back_affiliate": "↩️返回推廣返利", "withdraw_records": "🏦提現紀錄", "withdraw_apply": "💸申請提現", "cancel": "取消", "next_page": "下一頁 ▶️", "previous_page": "◀️ 上一頁", "back_categories": "≪ 返回分類", "back_products": "≪ 返回列表", "input_quantity": "✏️ 輸入數量", "confirm_order": "✅ 確認下單", "cancel_order": "❌取消訂單", "refresh_order": "🔄🔍查看訂單狀態", "custom_amount": "✏️自訂金額", "contact_support": "💬 聯絡客服", "back_help": "◀️返回幫助", "back_product": "↩️ 返回商品", "buy_now": "🛒 立即購買"},
-		"en-US": {"back_wallet": "↩️ Back to wallet", "back_affiliate": "↩️ Back to affiliate center", "withdraw_records": "🏦 Withdrawal history", "withdraw_apply": "💸 Request withdrawal", "cancel": "Cancel", "next_page": "Next ▶️", "previous_page": "◀️ Previous", "back_categories": "≪ Back to categories", "back_products": "≪ Back to products", "input_quantity": "✏️ Enter quantity", "confirm_order": "✅ Confirm order", "cancel_order": "❌ Cancel order", "refresh_order": "🔄🔍 Refresh order status", "custom_amount": "✏️ Custom amount", "contact_support": "💬 Contact support", "back_help": "◀️ Back to help", "back_product": "↩️ Back to product", "buy_now": "🛒 Buy now"},
+		"zh-CN": {"back_home": "≪返回主菜单", "back_wallet": "↩️返回钱包", "back_affiliate": "↩️返回返利中心", "withdraw_records": "🏦提现记录", "withdraw_apply": "💸申请提现", "cancel": "取消", "next_page": "下一页 ▶️", "previous_page": "◀️ 上一页", "back_categories": "≪ 返回分类", "back_products": "≪ 返回列表", "input_quantity": "✏️ 输入数量", "confirm_order": "✅ 确认下单", "cancel_order": "❌取消订单", "refresh_order": "🔄🔍查看订单状态", "custom_amount": "✏️自定义金额", "contact_support": "💬 联系客服", "back_help": "◀️返回帮助", "back_product": "↩️ 返回商品", "buy_now": "🛒 立即购买"},
+		"zh-TW": {"back_home": "≪返回主選單", "back_wallet": "↩️返回錢包", "back_affiliate": "↩️返回推廣返利", "withdraw_records": "🏦提現紀錄", "withdraw_apply": "💸申請提現", "cancel": "取消", "next_page": "下一頁 ▶️", "previous_page": "◀️ 上一頁", "back_categories": "≪ 返回分類", "back_products": "≪ 返回列表", "input_quantity": "✏️ 輸入數量", "confirm_order": "✅ 確認下單", "cancel_order": "❌取消訂單", "refresh_order": "🔄🔍查看訂單狀態", "custom_amount": "✏️自訂金額", "contact_support": "💬 聯絡客服", "back_help": "◀️返回幫助", "back_product": "↩️ 返回商品", "buy_now": "🛒 立即購買"},
+		"en-US": {"back_home": "≪ Back to main menu", "back_wallet": "↩️ Back to wallet", "back_affiliate": "↩️ Back to affiliate center", "withdraw_records": "🏦 Withdrawal history", "withdraw_apply": "💸 Request withdrawal", "cancel": "Cancel", "next_page": "Next ▶️", "previous_page": "◀️ Previous", "back_categories": "≪ Back to categories", "back_products": "≪ Back to products", "input_quantity": "✏️ Enter quantity", "confirm_order": "✅ Confirm order", "cancel_order": "❌ Cancel order", "refresh_order": "🔄🔍 Refresh order status", "custom_amount": "✏️ Custom amount", "contact_support": "💬 Contact support", "back_help": "◀️ Back to help", "back_product": "↩️ Back to product", "buy_now": "🛒 Buy now"},
 	}
 	if values, ok := dict[lang]; ok { if value, ok := values[key]; ok { return value } }
 	if values, ok := dict["zh-CN"]; ok { if value, ok := values[key]; ok { return value } }
@@ -991,7 +991,7 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 		message := pageText(lang, "affiliate_title") + "\n\n" + pageText(lang, "affiliate_not_open")
 		markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
 			{{Text: pageText(lang, "affiliate_open"), CallbackData: "affiliate:open"}},
-			{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}},
+			{{Text: buttonText(lang, "back_home"), CallbackData: "menu:home"}},
 		}}
 		_ = b.send(ctx, chatID, message, markup)
 		return
@@ -1027,7 +1027,7 @@ func (b *Bot) sendAffiliate(ctx context.Context, chatID int64, lang string, user
 		{{Text: pageText(lang, "affiliate_commissions"), CallbackData: "affiliate:commissions"}, {Text: pageText(lang, "affiliate_withdraws"), CallbackData: "affiliate:withdraws"}},
 		{{Text: pageText(lang, "affiliate_share"), URL: shareURL}},
 		{{Text: pageText(lang, "affiliate_withdraw"), CallbackData: "affiliate:withdraw"}},
-		{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}},
+		{{Text: buttonText(lang, "back_home"), CallbackData: "menu:home"}},
 	}
 	_ = b.send(ctx, chatID, message, ReplyMarkup{InlineKeyboard: rows})
 }
@@ -1388,7 +1388,7 @@ func (b *Bot) redeemGiftCard(ctx context.Context, chatID, userID int64, lang, co
 		localized(lang, "balance"), currency, result.Wallet.Balance)
 	markup := ReplyMarkup{InlineKeyboard: [][]InlineKeyboardButton{
 		{{Text: localized(lang, "wallet"), CallbackData: "menu:wallet"}},
-		{{Text: localized(lang, "back_home"), CallbackData: "menu:home"}},
+		{{Text: buttonText(lang, "back_home"), CallbackData: "menu:home"}},
 	}}
 	_ = b.send(ctx, chatID, message, markup)
 }
@@ -1483,7 +1483,7 @@ func (b *Bot) sendOrders(ctx context.Context, chatID int64, lang string, userID 
 	if page > 1 { nav = append(nav, InlineKeyboardButton{Text: "‹", CallbackData: fmt.Sprintf("orders:page:%s:%d", ordersStatusKey(status), page-1)}) }
 	if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: "›", CallbackData: fmt.Sprintf("orders:page:%s:%d", ordersStatusKey(status), page+1)}) }
 	if len(nav) > 0 { rows = append(rows, nav) }
-	rows = append(rows, []InlineKeyboardButton{{Text: pageText(lang, "back_home"), CallbackData: "menu:home"}})
+	rows = append(rows, []InlineKeyboardButton{{Text: buttonText(lang, "back_home"), CallbackData: "menu:home"}})
 	if err := b.sendWithParseMode(ctx, chatID, message.String(), ReplyMarkup{InlineKeyboard: rows}, "HTML"); err != nil { log.Printf("show orders: %v", err) }
 }
 
@@ -1645,7 +1645,7 @@ func (b *Bot) sendCategories(ctx context.Context, chatID int64, lang string) {
 		label = fmt.Sprintf("%s (%d)", label, count)
 		rows = append(rows, []InlineKeyboardButton{{Text: label, CallbackData: fmt.Sprintf("products:category:%d", category.ID)}})
 	}
-	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
+	rows = append(rows, []InlineKeyboardButton{{Text: buttonText(lang, "back_home"), CallbackData: "menu:home"}})
 	if len(categories) == 0 {
 		b.sendText(ctx, chatID, localized(lang, "no_categories"))
 		return
@@ -1676,7 +1676,7 @@ func (b *Bot) sendProductList(ctx context.Context, chatID int64, lang string, us
 		if pagination.TotalPage > page { nav = append(nav, InlineKeyboardButton{Text: buttonText(lang, "next_page"), CallbackData: fmt.Sprintf("products:page:%d:%d", categoryID, page+1)}) }
 		if len(nav) > 0 { rows = append(rows, nav) }
 	}
-	rows = append(rows, []InlineKeyboardButton{{Text: buttonText(lang, "back_categories"), CallbackData: "products:back"}, {Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
+	rows = append(rows, []InlineKeyboardButton{{Text: buttonText(lang, "back_categories"), CallbackData: "products:back"}, {Text: buttonText(lang, "back_home"), CallbackData: "menu:home"}})
 	markup := ReplyMarkup{InlineKeyboard: rows}
 	messageText := localized(lang, "product_list_title")
 	if messageID > 0 {
@@ -2373,7 +2373,7 @@ func (b *Bot) checkProductOrder(ctx context.Context, chatID int64, lang string, 
 		rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "retry_payment"), CallbackData: fmt.Sprintf("purchase:retry:%d", sessionID)}})
 		rows = append(rows, []InlineKeyboardButton{{Text: buttonText(lang, "cancel_order"), CallbackData: fmt.Sprintf("purchase:cancel:%d", sessionID)}})
 	}
-	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "orders"), CallbackData: "menu:orders"}, {Text: localized(lang, "back_home"), CallbackData: "menu:home"}})
+	rows = append(rows, []InlineKeyboardButton{{Text: localized(lang, "orders"), CallbackData: "menu:orders"}, {Text: buttonText(lang, "back_home"), CallbackData: "menu:home"}})
 	markup:=ReplyMarkup{InlineKeyboard:rows}
 	if len(sections)>0 {
 		if err:=b.sendDeliveryResult(ctx,chatID,lang,order.OrderNo,sections,markup);err==nil { _,_=b.db.Exec("UPDATE purchase_sessions SET delivery_notified=1 WHERE id=?",sessionID) } else { log.Printf("send order delivery result: %v",err) }
