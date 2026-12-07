@@ -1,6 +1,6 @@
 package main
 
-import "testing"
+import ("testing"; "encoding/json")
 
 func floatPointer(value float64) *float64 { return &value }
 func intPointer(value int) *int { return &value }
@@ -55,4 +55,35 @@ func TestManualStringSlice(t *testing.T) {
  if len(got) != 2 || got[0] != "A" || got[1] != "B" {
   t.Fatalf("unexpected slice: %#v", got)
  }
+}
+
+func TestManualDeliveryResultReady(t *testing.T) {
+	tests := []struct {
+		name string
+		order MallOrderDetail
+		want bool
+	}{
+		{"processing without result", MallOrderDetail{Fulfillment:&MallFulfillment{Status:"processing"}}, false},
+		{"payload attached", MallOrderDetail{Fulfillment:&MallFulfillment{Status:"processing",Payload:"account: demo"}}, true},
+		{"delivery data attached", MallOrderDetail{Fulfillment:&MallFulfillment{Status:"completed",DeliveryData:json.RawMessage(`{"account":"demo"}`)}}, true},
+		{"completed without payload", MallOrderDetail{Fulfillment:&MallFulfillment{Status:"completed"}}, true},
+		{"child order payload", MallOrderDetail{Children:[]MallOrderDetail{{OrderNo:"CHILD-1",Fulfillment:&MallFulfillment{Payload:"license-key"}}}}, true},
+		{"waiting without result", MallOrderDetail{Fulfillment:&MallFulfillment{Status:"waiting"}}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := manualDeliveryResultReady(tt.order); got != tt.want {
+				t.Fatalf("manualDeliveryResultReady() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestManualFormLocalizedLabels(t *testing.T) {
+	field := ManualFormField{Key:"account", Label:map[string]string{"zh-CN":"账号","zh-TW":"帳號","en-US":"Account"}}
+	if got := manualFieldLabel(field,"en-US"); got != "Account" { t.Fatalf("English field label = %q",got) }
+	if got := manualFieldLabel(field,"zh-TW"); got != "帳號" { t.Fatalf("Traditional Chinese field label = %q",got) }
+	if got := manualFormOptionalHint("en-US"); got != "(Optional; send - to skip)" { t.Fatalf("English optional hint = %q",got) }
+	option := map[string]any{"value":"email","label":map[string]any{"zh-CN":"邮箱","zh-TW":"電子郵件","en-US":"Email"}}
+	if got := manualOptionLabel(option,"en-US"); got != "Email" { t.Fatalf("English option label = %q",got) }
 }
